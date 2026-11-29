@@ -7,10 +7,8 @@ import {
 	playerAchievement,
 	player,
 	guest,
-	type achievementType,
 } from "../db/schema/league-schema";
-
-type AchievementType = (typeof achievementType)[number];
+import { earnedAchievements, type AchievementType } from "./achievement-rules";
 
 export type AchievementQueueMessage = {
 	seasonPlayerIds: string[];
@@ -38,21 +36,6 @@ export function buildAchievementUnlockEvents(newAchievements: NewAchievement[]):
 		},
 	}));
 }
-
-const streakThresholds: Partial<Record<AchievementType, number>> = {
-	"5_win_streak": 5,
-	"10_win_streak": 10,
-	"15_win_streak": 15,
-	"3_win_loss_redemption": 3,
-	"5_win_loss_redemption": 5,
-	"8_win_loss_redemption": 8,
-	"5_clean_sheet_streak": 5,
-	"10_clean_sheet_streak": 10,
-	"15_clean_sheet_streak": 15,
-	"3_goals_5_games": 3,
-	"5_goals_5_games": 5,
-	"8_goals_5_games": 8,
-};
 
 export async function calculateAchievements(
 	db: DrizzleDB,
@@ -177,46 +160,13 @@ export async function calculateAchievements(
 		const info = seasonToPlayerMap.get(spId);
 		if (!info) continue;
 
-		const earned: AchievementType[] = [];
-		const matches = resultsByPlayer.get(spId) || [];
 		const concededForPlayer = goalsConcededMap.get(spId) || new Map();
-
-		// Check redemption achievements (pattern matching on result string)
-		checkRedemptionAchievements(earned, matches);
-
-		// Check goals scored in last 5 games
-		const lastFiveGoals = last5GoalsMap.get(spId) || [];
-		checkGoalsScoredStreak(earned, lastFiveGoals);
-
-		// Check win streaks and clean sheet streaks
-		let currentWinStreak = 0;
-		let currentCleanSheetStreak = 0;
-
-		for (const m of matches) {
-			if (m.result === "W") {
-				currentWinStreak++;
-			} else {
-				currentWinStreak = 0;
-			}
-
-			checkStreakAchievement(earned, currentWinStreak, [
-				"5_win_streak",
-				"10_win_streak",
-				"15_win_streak",
-			]);
-
-			const goalsConceded = concededForPlayer.get(m.matchId) ?? -1;
-			if (goalsConceded === 0) {
-				currentCleanSheetStreak++;
-				checkStreakAchievement(earned, currentCleanSheetStreak, [
-					"5_clean_sheet_streak",
-					"10_clean_sheet_streak",
-					"15_clean_sheet_streak",
-				]);
-			} else {
-				currentCleanSheetStreak = 0;
-			}
-		}
+		const matches = (resultsByPlayer.get(spId) || []).map((match) => ({
+			matchId: match.matchId,
+			result: match.result,
+			goalsConceded: concededForPlayer.get(match.matchId) ?? null,
+		}));
+		const earned = earnedAchievements(matches, last5GoalsMap.get(spId) || []);
 
 		for (const achievement of earned) {
 			achievementsToInsert.push({
@@ -258,48 +208,4 @@ export async function calculateAchievements(
 	}
 
 	return newAchievements;
-}
-
-function checkGoalsScoredStreak(earned: AchievementType[], lastFiveGoals: number[]) {
-	if (lastFiveGoals.length < 5) return;
-
-	if (lastFiveGoals.every((n) => n >= 8)) {
-		earned.push("8_goals_5_games", "5_goals_5_games", "3_goals_5_games");
-	} else if (lastFiveGoals.every((n) => n >= 5)) {
-		earned.push("5_goals_5_games", "3_goals_5_games");
-	} else if (lastFiveGoals.every((n) => n >= 3)) {
-		earned.push("3_goals_5_games");
-	}
-}
-
-function checkStreakAchievement(
-	earned: AchievementType[],
-	currentStreak: number,
-	streakAchievements: AchievementType[]
-) {
-	for (const achievement of streakAchievements) {
-		if (currentStreak === streakThresholds[achievement] && !earned.includes(achievement)) {
-			earned.push(achievement);
-		}
-	}
-}
-
-function checkRedemptionAchievements(earned: AchievementType[], matches: { result: string }[]) {
-	const resultString = matches.map((m) => m.result).join("");
-
-	const redemptionAchievements: AchievementType[] = [
-		"3_win_loss_redemption",
-		"5_win_loss_redemption",
-		"8_win_loss_redemption",
-	];
-
-	for (const achievement of redemptionAchievements) {
-		const count = streakThresholds[achievement];
-		if (!count) continue;
-		// Pattern: N consecutive losses followed by N consecutive wins
-		const pattern = "L".repeat(count) + "W".repeat(count);
-		if (resultString.includes(pattern)) {
-			earned.push(achievement);
-		}
-	}
 }

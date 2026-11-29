@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "../../src/db/index";
+import * as matchRepository from "../../src/repositories/match-repository";
 import { gameSession, playerAchievement } from "../../src/db/schema/league-schema";
 import { createAuthContext } from "../setup/auth-context-util";
 import { createPlayers } from "../setup/season-context-util";
@@ -352,12 +353,16 @@ describe("season router — getSummary", () => {
 		const [a, b, c] = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
 
 		const play = (home: string, away: string) =>
-			client.match.create.mutate({
-				seasonSlug: season.slug,
-				homeScore: 2,
-				awayScore: 0,
-				homeTeamPlayerIds: [home],
-				awayTeamPlayerIds: [away],
+			matchRepository.create({
+				db: getDb(env.DB),
+				input: {
+					seasonId: season.id,
+					homeScore: 2,
+					awayScore: 0,
+					homeTeamPlayerIds: [home],
+					awayTeamPlayerIds: [away],
+					userId: ctx.user.id,
+				},
 			});
 		await play(a.id, b.id);
 		await play(a.id, c.id);
@@ -410,12 +415,16 @@ describe("season router — getSummary", () => {
 		const season = await createEloSeason();
 		const [a, b, c, d] = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
 
-		await client.match.create.mutate({
-			seasonSlug: season.slug,
-			homeScore: 2,
-			awayScore: 1,
-			homeTeamPlayerIds: [a.id, b.id],
-			awayTeamPlayerIds: [c.id, d.id],
+		await matchRepository.create({
+			db: getDb(env.DB),
+			input: {
+				seasonId: season.id,
+				homeScore: 2,
+				awayScore: 1,
+				homeTeamPlayerIds: [a.id, b.id],
+				awayTeamPlayerIds: [c.id, d.id],
+				userId: ctx.user.id,
+			},
 		});
 
 		const summary = await client.season.getSummary.query({ seasonSlug: season.slug });
@@ -447,12 +456,16 @@ describe("season router — getSummary win rate", () => {
 			[a.id, b.id],
 			[b.id, a.id],
 		]) {
-			await client.match.create.mutate({
-				seasonSlug: season.slug,
-				homeScore: 3,
-				awayScore: 1,
-				homeTeamPlayerIds: [home],
-				awayTeamPlayerIds: [away],
+			await matchRepository.create({
+				db: getDb(env.DB),
+				input: {
+					seasonId: season.id,
+					homeScore: 3,
+					awayScore: 1,
+					homeTeamPlayerIds: [home],
+					awayTeamPlayerIds: [away],
+					userId: ctx.user.id,
+				},
 			});
 		}
 

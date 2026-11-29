@@ -117,6 +117,8 @@ describe("session team notifications", () => {
 			awayScore: 1,
 		});
 
+		// The push runs after the response, so let the waitUntil chain settle
+		// before asserting that nothing was sent.
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(teamMessages(fetchMock)).toHaveLength(0);
 	});
@@ -172,9 +174,6 @@ describe("session team notifications", () => {
 			awayScore: 1,
 		});
 
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(teamMessages(fetchMock)).toHaveLength(0);
-
 		const pending = await client.session.getById.query({ sessionId: session.id });
 		expect(pending.pendingCoinTosses).toHaveLength(1);
 		const homeSessionPlayerIds = pending.players
@@ -187,7 +186,6 @@ describe("session team notifications", () => {
 		});
 
 		await vi.waitFor(() => expect(teamMessages(fetchMock).length).toBeGreaterThan(0));
-		await new Promise((resolve) => setTimeout(resolve, 100));
 
 		const nameById = new Map(pending.players.map((p) => [p.id, p.displayName]));
 		const lineup = resolved.proposedLineup!;

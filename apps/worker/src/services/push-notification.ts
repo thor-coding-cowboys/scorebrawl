@@ -58,21 +58,21 @@ export async function sendPushToUserIds({
 	try {
 		const recipientIds = [...new Set(userIds)];
 
+		const tokens = await db
+			.select({ token: pushToken.token, userId: pushToken.userId })
+			.from(pushToken)
+			.where(inArray(pushToken.userId, recipientIds));
+
+		if (tokens.length === 0) return;
+
 		const prefs = await db
 			.select({ userId: userPreference.userId, ...NOTIFICATION_PREFERENCE_COLUMNS })
 			.from(userPreference)
-			.where(inArray(userPreference.userId, recipientIds));
+			.where(inArray(userPreference.userId, [...new Set(tokens.map((token) => token.userId))]));
 
 		const eligibleEventsByUser = selectEligibleEventsByUser(recipientIds, prefs, events);
 
 		if (eligibleEventsByUser.size === 0) return;
-
-		const tokens = await db
-			.select({ token: pushToken.token, userId: pushToken.userId })
-			.from(pushToken)
-			.where(inArray(pushToken.userId, [...eligibleEventsByUser.keys()]));
-
-		if (tokens.length === 0) return;
 
 		const messages: ExpoPushMessage[] = tokens.flatMap(({ token, userId }) =>
 			(eligibleEventsByUser.get(userId) ?? []).map((event) => ({

@@ -111,6 +111,9 @@ fs.writeFileSync(testConfigPath, JSON.stringify(wranglerConfig, null, 2));
 
 export default defineWorkersConfig({
 	test: {
+		// The endpoint profile is a benchmark, not a correctness test: run it on
+		// its own with `bun run test:perf`, never in the PR suite.
+		...(process.env.PERF === "1" ? { include: ["test/perf/**/*.perf.ts"] } : {}),
 		setupFiles: ["./test/setup/apply-migrations.ts"],
 		poolOptions: {
 			workers: {

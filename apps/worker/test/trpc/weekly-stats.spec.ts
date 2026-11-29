@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { getDb } from "../../src/db/index";
 import { match, matchPlayer, matchTeam } from "../../src/db/schema/league-schema";
+import * as matchRepository from "../../src/repositories/match-repository";
 import { createAuthContext } from "../setup/auth-context-util";
 import { createPlayers } from "../setup/season-context-util";
 import { createTRPCTestClient } from "../trpc/trpc-test-client";
@@ -37,12 +38,16 @@ describe("weekly stats window", () => {
 		const seasonPlayers = await client.seasonPlayer.getAll.query({ seasonSlug: season.slug });
 
 		const createMatch = (homeScore: number, awayScore: number) =>
-			client.match.create.mutate({
-				seasonSlug: season.slug,
-				homeScore,
-				awayScore,
-				homeTeamPlayerIds: [seasonPlayers[0].id, seasonPlayers[1].id],
-				awayTeamPlayerIds: [seasonPlayers[2].id, seasonPlayers[3].id],
+			matchRepository.create({
+				db: getDb(env.DB),
+				input: {
+					seasonId: season.id,
+					homeScore,
+					awayScore,
+					homeTeamPlayerIds: [seasonPlayers[0].id, seasonPlayers[1].id],
+					awayTeamPlayerIds: [seasonPlayers[2].id, seasonPlayers[3].id],
+					userId: ctx.user.id,
+				},
 			});
 
 		const windowStart = new Date(utcMidnight(new Date()) - 6 * DAY_MS);

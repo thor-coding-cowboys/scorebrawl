@@ -15,6 +15,7 @@
 		"dev:app": "turbo run dev",
 		"typecheck": "turbo run typecheck",
 		"test": "turbo run test",
+		"test:perf": "bun --cwd apps/worker test:perf",
 		"lint": "oxlint --fix .",
 		"lint:check": "oxlint .",
 		"fmt": "oxfmt . *.md",

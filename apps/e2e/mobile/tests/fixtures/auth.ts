@@ -25,6 +25,26 @@ export const SEED_ONE_VN_SEASON = {
 };
 
 /**
+ * Set the active league over the API, the way the web fixture does. The Expo
+ * export runs on another origin, so its own `organization.setActive` call is
+ * rejected as a foreign origin; arranging it here keeps the app's active-league
+ * state the same as a real signed-in session.
+ */
+async function setActiveLeague(page: Page) {
+	const response = await page.request.get(`${API_BASE_URL}/api/auth/organization/list`);
+	if (!response.ok()) return;
+	const organizations = (await response.json()) as { id: string; slug: string }[] | null;
+	const organization =
+		organizations?.find((entry) => entry.slug === SEED_LEAGUE.slug) ?? organizations?.[0];
+	if (!organization) return;
+
+	await page.request.post(`${API_BASE_URL}/api/auth/organization/set-active`, {
+		data: { organizationId: organization.id },
+		headers: { Origin: new URL(API_BASE_URL).origin },
+	});
+}
+
+/**
  * Sign in through the emulated Google provider. Password sign-in is gone, so the
  * specs complete the OAuth round trip against the API (cookies live on
  * `localhost`, so they reach the Expo web export on the other port) and then
@@ -36,6 +56,7 @@ export async function signIn(page: Page, email: string = SEED_USER.email) {
 		provider: "google",
 		email,
 	});
+	await setActiveLeague(page);
 	await page.goto("/");
 	await expect(page.locator('[data-testid^="standing-row-"]').first()).toBeVisible({
 		timeout: 30_000,
