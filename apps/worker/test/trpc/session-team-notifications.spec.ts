@@ -117,7 +117,8 @@ describe("session team notifications", () => {
 			awayScore: 1,
 		});
 
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The follow-up read proves the result was processed; no push may follow it.
+		await client.session.getById.query({ sessionId: session.id });
 		expect(teamMessages(fetchMock)).toHaveLength(0);
 	});
 
@@ -172,10 +173,8 @@ describe("session team notifications", () => {
 			awayScore: 1,
 		});
 
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(teamMessages(fetchMock)).toHaveLength(0);
-
 		const pending = await client.session.getById.query({ sessionId: session.id });
+		expect(teamMessages(fetchMock)).toHaveLength(0);
 		expect(pending.pendingCoinTosses).toHaveLength(1);
 		const homeSessionPlayerIds = pending.players
 			.filter((p) => match.homePlayerIds.includes(p.seasonPlayerId))
@@ -187,7 +186,6 @@ describe("session team notifications", () => {
 		});
 
 		await vi.waitFor(() => expect(teamMessages(fetchMock).length).toBeGreaterThan(0));
-		await new Promise((resolve) => setTimeout(resolve, 100));
 
 		const nameById = new Map(pending.players.map((p) => [p.id, p.displayName]));
 		const lineup = resolved.proposedLineup!;
