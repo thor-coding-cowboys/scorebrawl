@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 import { getDb } from "../../src/db/index";
 import { playerAchievement } from "../../src/db/schema/league-schema";
 import * as matchRepository from "../../src/repositories/match-repository";
-import { calculateAchievements } from "../../src/services/achievement-calculation";
+import {
+	buildAchievementUnlockEvents,
+	calculateAchievements,
+} from "../../src/services/achievement-calculation";
 import { createAuthContext } from "../setup/auth-context-util";
 import { createPlayers } from "../setup/season-context-util";
 import { createTRPCTestClient } from "../trpc/trpc-test-client";
@@ -133,5 +136,27 @@ describe("calculateAchievements", () => {
 				type: "5_clean_sheet_streak",
 			},
 		]);
+	});
+});
+
+describe("buildAchievementUnlockEvents", () => {
+	it("maps a new achievement to an unlock event", () => {
+		const events = buildAchievementUnlockEvents([
+			{ playerId: "p1", name: "Alice", image: null, type: "5_win_streak" },
+		]);
+
+		expect(events).toEqual([
+			{
+				type: "achievement:unlock",
+				data: {
+					player: { id: "p1", name: "Alice", image: null },
+					type: "5_win_streak",
+				},
+			},
+		]);
+	});
+
+	it("no new achievements", () => {
+		expect(buildAchievementUnlockEvents([])).toEqual([]);
 	});
 });

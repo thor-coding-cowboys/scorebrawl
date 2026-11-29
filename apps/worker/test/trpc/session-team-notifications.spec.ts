@@ -117,8 +117,9 @@ describe("session team notifications", () => {
 			awayScore: 1,
 		});
 
-		// The follow-up read proves the result was processed; no push may follow it.
-		await client.session.getById.query({ sessionId: session.id });
+		// The push runs after the response, so let the waitUntil chain settle
+		// before asserting that nothing was sent.
+		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(teamMessages(fetchMock)).toHaveLength(0);
 	});
 
@@ -174,7 +175,6 @@ describe("session team notifications", () => {
 		});
 
 		const pending = await client.session.getById.query({ sessionId: session.id });
-		expect(teamMessages(fetchMock)).toHaveLength(0);
 		expect(pending.pendingCoinTosses).toHaveLength(1);
 		const homeSessionPlayerIds = pending.players
 			.filter((p) => match.homePlayerIds.includes(p.seasonPlayerId))

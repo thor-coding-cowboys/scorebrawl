@@ -15,12 +15,25 @@ import { join, relative } from "node:path";
  */
 const SHARDS = 8;
 
+function run(args: string[]) {
+	const result = spawnSync("bunx", args, { stdio: "inherit" });
+	if (result.error) console.error(result.error);
+	if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
 function testFiles(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(dir, entry.name);
 		if (entry.isDirectory()) return testFiles(path);
-		return entry.name.endsWith(".spec.ts") ? [path] : [];
+		const isTest = entry.name.endsWith(".spec.ts") || entry.name.endsWith(".test.ts");
+		return isTest ? [path] : [];
 	});
+}
+
+const extraArgs = process.argv.slice(2);
+if (extraArgs.some((arg) => !arg.startsWith("-"))) {
+	run(["vitest", "run", ...extraArgs]);
+	process.exit(0);
 }
 
 const files = testFiles(join(import.meta.dir, "../test")).sort(
@@ -28,17 +41,13 @@ const files = testFiles(join(import.meta.dir, "../test")).sort(
 );
 
 const shards: string[][] = Array.from({ length: SHARDS }, () => []);
-const loads = new Array<number>(SHARDS).fill(0);
+const bytesPerShard = new Array<number>(SHARDS).fill(0);
 for (const file of files) {
-	const shard = loads.indexOf(Math.min(...loads));
+	const shard = bytesPerShard.indexOf(Math.min(...bytesPerShard));
 	shards[shard]!.push(relative(process.cwd(), file));
-	loads[shard]! += statSync(file).size;
+	bytesPerShard[shard]! += statSync(file).size;
 }
 
-const extraArgs = process.argv.slice(2);
 for (const shard of shards) {
-	const result = spawnSync("bunx", ["vitest", "run", ...shard, ...extraArgs], {
-		stdio: "inherit",
-	});
-	if (result.status !== 0) process.exit(result.status ?? 1);
+	run(["vitest", "run", ...shard, ...extraArgs]);
 }

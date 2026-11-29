@@ -1,11 +1,11 @@
-import type { achievementType } from "../db/schema/league-schema";
+import type { achievementType, matchResult } from "../db/schema/league-schema";
 
 export type AchievementType = (typeof achievementType)[number];
 
 /** One finished game for one player, oldest first, with the goals they conceded. */
 export interface PlayerMatchResult {
 	matchId: string;
-	result: string;
+	result: (typeof matchResult)[number];
 	goalsConceded: number | null;
 }
 

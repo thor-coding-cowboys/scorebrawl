@@ -58,8 +58,6 @@ export async function sendPushToUserIds({
 	try {
 		const recipientIds = [...new Set(userIds)];
 
-		// A recipient without a device token cannot receive a push, however their
-		// preferences read: check tokens first and skip the preference query.
 		const tokens = await db
 			.select({ token: pushToken.token, userId: pushToken.userId })
 			.from(pushToken)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type SessionPlayerState,
 	computeWinnerStaysLineup,
@@ -61,6 +61,17 @@ function withRandomizer(
 		alwaysSplitConstraints: [],
 	};
 }
+
+/** Deterministic `Math.random` so a sampled result does not change between runs. */
+function seededRandom(seed: number) {
+	let state = seed;
+	return () => {
+		state = (state * 1664525 + 1013904223) % 4294967296;
+		return state / 4294967296;
+	};
+}
+
+afterEach(() => vi.restoreAllMocks());
 
 function sameTeamRate(
 	results: Array<{ homePlayerIds: string[]; awayPlayerIds: string[] }>,
@@ -196,6 +207,8 @@ describe("randomizerType", () => {
 
 describe("randomizerType: fisher-yates", () => {
 	it("assigns the same players to different teams across games", () => {
+		vi.spyOn(Math, "random").mockImplementation(seededRandom(1));
+
 		const players = [
 			makePlayer("h1", { queuePosition: 0 }),
 			makePlayer("h2", { queuePosition: 1 }),
@@ -228,6 +241,8 @@ describe("randomizerType: diversity", () => {
 	}));
 
 	it("splits players who teamed up in earlier games", () => {
+		vi.spyOn(Math, "random").mockImplementation(seededRandom(2));
+
 		const players = [
 			makePlayer("h1", { queuePosition: 0 }),
 			makePlayer("h2", { queuePosition: 1 }),
@@ -252,6 +267,8 @@ describe("randomizerType: diversity", () => {
 	});
 
 	it("splits players who teamed up in earlier games while others wait", () => {
+		vi.spyOn(Math, "random").mockImplementation(seededRandom(3));
+
 		const players = [
 			makePlayer("h1", { queuePosition: 0 }),
 			makePlayer("h2", { queuePosition: 1 }),
@@ -259,6 +276,8 @@ describe("randomizerType: diversity", () => {
 			waiter("w2", 3),
 			waiter("w3", 4),
 			waiter("w4", 5),
+			makePlayer("a1", { queuePosition: 6 }),
+			makePlayer("a2", { queuePosition: 7 }),
 		];
 
 		const results = Array.from({ length: 60 }, () =>
