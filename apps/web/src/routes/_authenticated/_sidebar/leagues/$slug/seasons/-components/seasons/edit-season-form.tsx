@@ -115,6 +115,8 @@ export function EditSeasonForm({ isOpen, onClose, onSuccess, season }: EditSeaso
 		...trpc.season.edit.mutationOptions(),
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: ["seasons"] });
+			void queryClient.invalidateQueries(trpc.season.pathFilter());
+			void queryClient.invalidateQueries(trpc.seasonPlayer.pathFilter());
 		},
 	});
 
@@ -156,8 +158,8 @@ export function EditSeasonForm({ isOpen, onClose, onSuccess, season }: EditSeaso
 				scoreType: season.scoreType === "elo-individual-vs-team" ? "elo" : season.scoreType,
 				name: season.name,
 				slug: season.slug,
-				initialScore: season.initialScore,
-				kFactor: season.kFactor,
+				initialScore: season.scoreType === "3-1-0" ? 1200 : season.initialScore,
+				kFactor: season.scoreType === "3-1-0" ? 32 : season.kFactor,
 				rounds: season.rounds ?? 1,
 				startDate: new Date(season.startDate),
 				endDate: season.endDate ? new Date(season.endDate) : undefined,
@@ -211,36 +213,24 @@ export function EditSeasonForm({ isOpen, onClose, onSuccess, season }: EditSeaso
 		if (!season) return;
 
 		try {
-			const input: {
-				seasonSlug: string;
-				name?: string;
-				slug?: string;
-				startDate?: Date;
-				endDate?: Date;
-				initialScore?: number;
-				kFactor?: number;
-			} = {
+			const scoring = hasMatches
+				? {}
+				: isElo
+					? {
+							scoreType: values.scoreType,
+							initialScore: values.initialScore,
+							kFactor: values.kFactor,
+						}
+					: { scoreType: values.scoreType, rounds: values.rounds };
+
+			const input = {
 				seasonSlug: season.slug,
+				name: values.name,
+				slug: values.slug,
+				startDate: values.startDate,
+				endDate: values.endDate,
+				...scoring,
 			};
-
-			// Always include name and slug
-			input.name = values.name;
-			input.slug = values.slug;
-
-			// Include dates
-			input.startDate = values.startDate;
-			if (values.endDate) {
-				input.endDate = values.endDate;
-			}
-
-			// Only include score-related fields if no matches exist
-			if (!hasMatches) {
-				if (isElo) {
-					input.initialScore = values.initialScore;
-					input.kFactor = values.kFactor;
-				}
-				// Note: scoreType cannot be changed via edit endpoint
-			}
 
 			await editMutation.mutateAsync(input);
 

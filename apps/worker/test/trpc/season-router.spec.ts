@@ -507,3 +507,104 @@ describe("season router — access control", () => {
 		).toBeDefined();
 	});
 });
+
+describe("season router — edit", () => {
+	let ctx: Awaited<ReturnType<typeof createAuthContext>>;
+	let client: ReturnType<typeof createTRPCTestClient>;
+
+	beforeEach(async () => {
+		ctx = await createAuthContext();
+		client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+		await createPlayers(ctx, 3);
+	});
+
+	const createEloSeason = () =>
+		client.season.create.mutate({
+			name: "Edit Season",
+			initialScore: 1000,
+			scoreType: "elo",
+			kFactor: 32,
+			startDate: new Date(),
+		});
+
+	it("changes an elo season to 3-1-0 and generates fixtures before any match", async () => {
+		const season = await createEloSeason();
+
+		await client.season.edit.mutate({ seasonSlug: season.slug, scoreType: "3-1-0", rounds: 2 });
+
+		const updated = await client.season.getBySlug.query({ seasonSlug: season.slug });
+		expect(updated).toMatchObject({ scoreType: "3-1-0", rounds: 2, initialScore: 0, kFactor: -1 });
+		const fixtures = await client.season.getFixtures.query({ seasonSlug: season.slug });
+		expect(fixtures).toHaveLength(6);
+		const standings = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+		expect(standings.every((s) => s.score === 0)).toBe(true);
+	});
+
+	it("changes a 3-1-0 season to elo and removes its fixtures", async () => {
+		const season = await client.season.create.mutate({
+			name: "Points Season",
+			initialScore: 0,
+			scoreType: "3-1-0",
+			kFactor: -1,
+			rounds: 1,
+			startDate: new Date(),
+		});
+		expect(await client.season.getFixtures.query({ seasonSlug: season.slug })).toHaveLength(3);
+
+		await client.season.edit.mutate({
+			seasonSlug: season.slug,
+			scoreType: "elo",
+			initialScore: 1200,
+			kFactor: 24,
+		});
+
+		const updated = await client.season.getBySlug.query({ seasonSlug: season.slug });
+		expect(updated).toMatchObject({
+			scoreType: "elo",
+			rounds: null,
+			initialScore: 1200,
+			kFactor: 24,
+		});
+		expect(await client.season.getFixtures.query({ seasonSlug: season.slug })).toHaveLength(0);
+		const standings = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+		expect(standings.every((s) => s.score === 1200)).toBe(true);
+	});
+
+	it("requires elo settings when changing a 3-1-0 season to elo", async () => {
+		const season = await client.season.create.mutate({
+			name: "Points Season",
+			initialScore: 0,
+			scoreType: "3-1-0",
+			kFactor: -1,
+			rounds: 1,
+			startDate: new Date(),
+		});
+
+		await expect(
+			client.season.edit.mutate({ seasonSlug: season.slug, scoreType: "elo" })
+		).rejects.toThrow("Initial score and K-factor are required");
+	});
+
+	it("allows name and date changes but rejects scoring changes after a match", async () => {
+		const season = await createEloSeason();
+		const [home, away] = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+		await client.match.create.mutate({
+			seasonSlug: season.slug,
+			homeScore: 1,
+			awayScore: 0,
+			homeTeamPlayerIds: [home.id],
+			awayTeamPlayerIds: [away.id],
+		});
+
+		const renamed = await client.season.edit.mutate({
+			seasonSlug: season.slug,
+			name: "Renamed",
+			startDate: new Date(),
+		});
+		expect(renamed.name).toBe("Renamed");
+
+		await expect(
+			client.season.edit.mutate({ seasonSlug: season.slug, scoreType: "3-1-0", rounds: 1 })
+		).rejects.toThrow("Can only update name, slug, and dates");
+	});
+});

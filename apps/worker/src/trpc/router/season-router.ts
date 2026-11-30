@@ -7,6 +7,7 @@ import * as playerRepository from "../../repositories/player-repository";
 import * as achievementRepository from "../../repositories/achievement-repository";
 import * as sessionActions from "../../services/session/session-actions";
 import { getSeasonSummary } from "../../services/season-summary";
+import { withTransaction } from "../../db";
 import { seasonProcedure, leagueEditorProcedure, leagueProcedure } from "../trpc";
 
 const validateStartBeforeEnd = ({ startDate, endDate }: { startDate?: Date; endDate?: Date }) => {
@@ -173,47 +174,96 @@ export const seasonRouter = {
 					.optional(),
 				startDate: z.date().optional(),
 				endDate: z.date().optional(),
+				scoreType: z.enum(["elo", "3-1-0", "1-v-n-elo"]).optional(),
 				initialScore: z.number().int().optional(),
 				kFactor: z.number().int().optional(),
+				rounds: z.number().int().min(1).optional(),
 			})
 		)
 		.mutation(async ({ ctx, input }) => {
 			validateStartBeforeEnd(input);
 
-			// Get season to verify it exists
-			const comp = await seasonRepository.getBySlug({
+			const current = await seasonRepository.getBySlug({
 				db: ctx.db,
 				seasonSlug: input.seasonSlug,
 				leagueId: ctx.organizationId,
 			});
 
-			// Check if season has matches registered
-			const countInfo = await seasonRepository.getCountInfoById({
-				db: ctx.db,
-				seasonId: comp.id,
-			});
+			const {
+				seasonSlug: _seasonSlug,
+				scoreType,
+				initialScore,
+				kFactor,
+				rounds,
+				...details
+			} = input;
+			const changesScoring = [scoreType, initialScore, kFactor, rounds].some(
+				(f) => f !== undefined
+			);
 
-			if (countInfo.matchCount > 0) {
-				const restrictedFields = [
-					input.startDate,
-					input.endDate,
-					input.initialScore,
-					input.kFactor,
-				].some((f) => f !== undefined);
-
-				if (restrictedFields) {
-					throw new TRPCError({
-						code: "BAD_REQUEST",
-						message: "Can only update name, slug, and dates of a season with registered matches",
-					});
-				}
+			if (!changesScoring) {
+				return seasonRepository.update({
+					db: ctx.db,
+					userId: ctx.authentication.user.id,
+					seasonId: current.id,
+					...details,
+				});
 			}
 
-			return seasonRepository.update({
+			const { matchCount } = await seasonRepository.getCountInfoById({
 				db: ctx.db,
-				userId: ctx.authentication.user.id,
-				seasonId: comp.id,
-				...input,
+				seasonId: current.id,
+			});
+
+			if (matchCount > 0) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: "Can only update name, slug, and dates of a season with registered matches",
+				});
+			}
+
+			const nextScoreType = scoreType ?? current.scoreType;
+			const isPoints = nextScoreType === "3-1-0";
+
+			if (nextScoreType === "1-v-n-elo" && rounds) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: "1-v-n-elo seasons do not use rounds",
+				});
+			}
+
+			const eloDefaults = current.scoreType === "3-1-0" ? undefined : current;
+			const nextInitialScore = isPoints ? 0 : (initialScore ?? eloDefaults?.initialScore);
+			const nextKFactor = isPoints ? -1 : (kFactor ?? eloDefaults?.kFactor);
+
+			if (nextInitialScore === undefined || nextKFactor === undefined) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: "Initial score and K-factor are required for ELO seasons",
+				});
+			}
+
+			return withTransaction(ctx.db, async (tx) => {
+				const updated = await seasonRepository.update({
+					db: tx,
+					userId: ctx.authentication.user.id,
+					seasonId: current.id,
+					...details,
+					scoreType: nextScoreType,
+					initialScore: nextInitialScore,
+					kFactor: nextKFactor,
+					rounds: isPoints ? (rounds ?? current.rounds) : null,
+				});
+				await seasonRepository.resetSeasonPlayerScores({
+					db: tx,
+					seasonId: current.id,
+					score: nextInitialScore,
+				});
+				await seasonRepository.rebuildFixturesForUnplayedSeasons({
+					db: tx,
+					seasonIds: [current.id],
+				});
+				return updated;
 			});
 		}),
 

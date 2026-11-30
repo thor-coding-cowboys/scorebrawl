@@ -133,6 +133,63 @@ describe("player router", () => {
 	});
 
 	describe("createGuestPlayer", () => {
+		it("rebuilds fixtures of an unplayed 3-1-0 season to include the guest", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 3);
+			const season = await client.season.create.mutate({
+				name: "Points Season",
+				initialScore: 0,
+				scoreType: "3-1-0",
+				kFactor: -1,
+				rounds: 1,
+				startDate: new Date(),
+			});
+			expect(await client.season.getFixtures.query({ seasonSlug: season.slug })).toHaveLength(3);
+
+			await client.player.createGuestPlayer.mutate({
+				email: "fixture-guest@example.com",
+				displayName: "Fixture Guest",
+			});
+
+			const fixtures = await client.season.getFixtures.query({ seasonSlug: season.slug });
+			expect(fixtures).toHaveLength(6);
+			const standings = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+			const guest = standings.find((s) => s.name === "Fixture Guest");
+			expect(
+				fixtures.some((f) => f.homePlayerId === guest?.id || f.awayPlayerId === guest?.id)
+			).toBe(true);
+		});
+
+		it("keeps fixtures of a 3-1-0 season that already has a match", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 3);
+			const season = await client.season.create.mutate({
+				name: "Points Season",
+				initialScore: 0,
+				scoreType: "3-1-0",
+				kFactor: -1,
+				rounds: 1,
+				startDate: new Date(),
+			});
+			const [home, away] = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+			await client.match.create.mutate({
+				seasonSlug: season.slug,
+				homeScore: 1,
+				awayScore: 0,
+				homeTeamPlayerIds: [home.id],
+				awayTeamPlayerIds: [away.id],
+			});
+
+			await client.player.createGuestPlayer.mutate({
+				email: "late-guest@example.com",
+				displayName: "Late Guest",
+			});
+
+			expect(await client.season.getFixtures.query({ seasonSlug: season.slug })).toHaveLength(3);
+		});
+
 		it("creates guest player with email and displayName", async () => {
 			const ctx = await createAuthContext();
 			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });

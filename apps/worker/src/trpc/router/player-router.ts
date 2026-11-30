@@ -437,6 +437,10 @@ export const playerRouter = {
 							updatedAt: now,
 						}))
 					);
+					await seasonRepository.rebuildFixturesForUnplayedSeasons({
+						db: tx,
+						seasonIds: ongoingSeasons.map((s) => s.id),
+					});
 				}
 
 				return { playerId, guestId };
