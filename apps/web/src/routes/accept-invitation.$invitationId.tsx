@@ -26,6 +26,7 @@ function AcceptInvitationPage() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [isAccepting, setIsAccepting] = useState(false);
+	const [isResolved, setIsResolved] = useState(false);
 	const trpc = useTRPC();
 
 	const {
@@ -43,7 +44,7 @@ function AcceptInvitationPage() {
 		error: invitationError,
 	} = useQuery({
 		...trpc.member.getInvitationById.queryOptions({ invitationId }),
-		enabled: isAuthenticated && !!invitationId,
+		enabled: isAuthenticated && !!invitationId && !isResolved,
 	});
 
 	// Redirect to sign-in if not authenticated
@@ -98,6 +99,7 @@ function AcceptInvitationPage() {
 					toast.error(error.message || "Failed to accept invitation");
 				}
 			} else if (data) {
+				setIsResolved(true);
 				toast.success("You have joined the league!");
 				// acceptInvitation doesn't refresh the client session/org caches, so
 				// invalidate them to reflect the accepted invite in the session
@@ -135,6 +137,7 @@ function AcceptInvitationPage() {
 			if (error) {
 				toast.error(error.message || "Failed to decline invitation");
 			} else {
+				setIsResolved(true);
 				toast.success("Invitation declined");
 				await queryClient.invalidateQueries({
 					queryKey: trpc.member.listPendingInvitations.queryKey(),
