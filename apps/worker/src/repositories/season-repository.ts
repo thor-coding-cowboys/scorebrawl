@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, getTableColumns, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { newId } from "@coding-cowboys/scorebrawl-util/id-util";
-import type { DrizzleDB } from "../db";
+import type { DrizzleDB, TransactionClient } from "../db";
 import { withTransaction } from "../db";
 import { league as organization } from "../db/schema/auth-schema";
 import {
@@ -33,9 +33,11 @@ export interface SeasonEditInput {
 	name?: string;
 	startDate?: Date;
 	endDate?: Date;
+	slug?: string;
 	initialScore?: number;
 	scoreType?: (typeof scoreType)[number];
 	kFactor?: number;
+	rounds?: number | null;
 	userId: string;
 }
 
@@ -170,7 +172,7 @@ export const update = async ({
 	userId,
 	seasonId,
 	...rest
-}: SeasonEditInput & { db: DrizzleDB }) => {
+}: SeasonEditInput & { db: DrizzleDB | TransactionClient }) => {
 	const now = new Date();
 	const [comp] = await db
 		.update(season)
@@ -208,6 +210,145 @@ export const updateClosedStatus = async ({
 		.returning();
 
 	return comp;
+};
+
+const FIXTURE_BATCH_SIZE = 10;
+
+const buildRoundRobinFixtures = ({
+	seasonId,
+	seasonPlayerIds,
+	rounds,
+	now,
+}: {
+	seasonId: string;
+	seasonPlayerIds: string[];
+	rounds: number;
+	now: Date;
+}) => {
+	const fixturesList: (typeof fixture.$inferInsert)[] = [];
+	const playersList: Array<string | null> = [...seasonPlayerIds];
+	if (playersList.length % 2 !== 0) {
+		playersList.push(null);
+	}
+
+	const totalPlayers = playersList.length;
+	const matchesPerRound = totalPlayers / 2;
+	const roundsPerCompleteTournament = totalPlayers - 1;
+
+	for (let tournament = 0; tournament < rounds; tournament++) {
+		let tournamentPlayers = [...playersList];
+
+		for (let roundNum = 0; roundNum < roundsPerCompleteTournament; roundNum++) {
+			const actualRound = tournament * roundsPerCompleteTournament + roundNum;
+
+			for (let i = 0; i < matchesPerRound; i++) {
+				const homeId = tournamentPlayers[i];
+				const awayId = tournamentPlayers[totalPlayers - 1 - i];
+
+				if (homeId !== null && awayId !== null) {
+					fixturesList.push({
+						id: newId("fixture"),
+						homePlayerId: tournament % 2 === 0 ? homeId : awayId,
+						awayPlayerId: tournament % 2 === 0 ? awayId : homeId,
+						seasonId,
+						round: actualRound + 1,
+						createdAt: now,
+						updatedAt: now,
+						matchId: null,
+						deletedAt: null,
+					});
+				}
+			}
+
+			tournamentPlayers = [
+				tournamentPlayers[0],
+				tournamentPlayers[totalPlayers - 1],
+				...tournamentPlayers.slice(1, totalPlayers - 1),
+			];
+		}
+	}
+
+	return fixturesList;
+};
+
+const insertFixtures = async (
+	db: DrizzleDB | TransactionClient,
+	fixtures: (typeof fixture.$inferInsert)[]
+) => {
+	for (let i = 0; i < fixtures.length; i += FIXTURE_BATCH_SIZE) {
+		await db.insert(fixture).values(fixtures.slice(i, i + FIXTURE_BATCH_SIZE));
+	}
+};
+
+export const rebuildFixturesForUnplayedSeasons = async ({
+	db,
+	seasonIds,
+}: {
+	db: DrizzleDB | TransactionClient;
+	seasonIds: string[];
+}) => {
+	if (seasonIds.length === 0) return;
+
+	const unplayedSeasons = await db
+		.select({ id: season.id, scoreType: season.scoreType, rounds: season.rounds })
+		.from(season)
+		.where(
+			and(
+				inArray(season.id, seasonIds),
+				sql`NOT EXISTS (SELECT 1 FROM ${match} WHERE ${match.seasonId} = ${season.id})`
+			)
+		);
+	if (unplayedSeasons.length === 0) return;
+
+	const unplayedSeasonIds = unplayedSeasons.map((s) => s.id);
+	await db.delete(fixture).where(inArray(fixture.seasonId, unplayedSeasonIds));
+
+	const pointsSeasons = unplayedSeasons.filter(
+		(s) => s.scoreType === "3-1-0" && s.rounds !== null && s.rounds > 0
+	);
+	if (pointsSeasons.length === 0) return;
+
+	const seasonPlayers = await db
+		.select({ id: seasonPlayer.id, seasonId: seasonPlayer.seasonId })
+		.from(seasonPlayer)
+		.where(
+			and(
+				inArray(
+					seasonPlayer.seasonId,
+					pointsSeasons.map((s) => s.id)
+				),
+				eq(seasonPlayer.disabled, false)
+			)
+		)
+		.orderBy(asc(seasonPlayer.createdAt), asc(seasonPlayer.id));
+
+	const now = new Date();
+	await insertFixtures(
+		db,
+		pointsSeasons.flatMap((s) =>
+			buildRoundRobinFixtures({
+				seasonId: s.id,
+				seasonPlayerIds: seasonPlayers.filter((sp) => sp.seasonId === s.id).map((sp) => sp.id),
+				rounds: s.rounds ?? 0,
+				now,
+			})
+		)
+	);
+};
+
+export const resetSeasonPlayerScores = async ({
+	db,
+	seasonId,
+	score,
+}: {
+	db: DrizzleDB | TransactionClient;
+	seasonId: string;
+	score: number;
+}) => {
+	await db
+		.update(seasonPlayer)
+		.set({ score, updatedAt: new Date() })
+		.where(eq(seasonPlayer.seasonId, seasonId));
 };
 
 export const create = async ({ db, ...input }: SeasonCreateInput & { db: DrizzleDB }) => {
@@ -282,68 +423,16 @@ export const create = async ({ db, ...input }: SeasonCreateInput & { db: Drizzle
 			}
 		}
 
-		// If 3-1-0 with rounds, generate fixtures
 		if (input.scoreType === "3-1-0" && input.rounds && input.rounds > 0) {
-			const seasonPlayerIds = seasonPlayerValues.map((cp) => cp.id);
-			const fixturesList: (typeof fixture.$inferInsert)[] = [];
-
-			const playersList: Array<string | null> = [...seasonPlayerIds];
-			if (playersList.length % 2 !== 0) {
-				playersList.push(null);
-			}
-
-			const totalPlayers = playersList.length;
-			const matchesPerRound = totalPlayers / 2;
-			const roundsPerCompleteTournament = totalPlayers - 1;
-
-			for (let tournament = 0; tournament < input.rounds; tournament++) {
-				let tournamentPlayers = [...playersList];
-
-				for (let roundNum = 0; roundNum < roundsPerCompleteTournament; roundNum++) {
-					const actualRound = tournament * roundsPerCompleteTournament + roundNum;
-					const roundFixtures: Array<{ homeId: string; awayId: string }> = [];
-
-					for (let i = 0; i < matchesPerRound; i++) {
-						const homeId = tournamentPlayers[i];
-						const awayId = tournamentPlayers[totalPlayers - 1 - i];
-
-						if (homeId !== null && awayId !== null) {
-							const finalHomeId = tournament % 2 === 0 ? homeId : awayId;
-							const finalAwayId = tournament % 2 === 0 ? awayId : homeId;
-							roundFixtures.push({ homeId: finalHomeId, awayId: finalAwayId });
-						}
-					}
-
-					for (const f of roundFixtures) {
-						fixturesList.push({
-							id: newId("fixture"),
-							homePlayerId: f.homeId,
-							awayPlayerId: f.awayId,
-							seasonId: comp.id,
-							round: actualRound + 1,
-							createdAt: now,
-							updatedAt: now,
-							matchId: null,
-							deletedAt: null,
-						});
-					}
-
-					const rotatedPlayers = [
-						tournamentPlayers[0],
-						tournamentPlayers[totalPlayers - 1],
-						...tournamentPlayers.slice(1, totalPlayers - 1),
-					];
-					tournamentPlayers = rotatedPlayers;
-				}
-			}
-
-			if (fixturesList.length > 0) {
-				const BATCH_SIZE = 10;
-				for (let i = 0; i < fixturesList.length; i += BATCH_SIZE) {
-					const batch = fixturesList.slice(i, i + BATCH_SIZE);
-					await tx.insert(fixture).values(batch);
-				}
-			}
+			await insertFixtures(
+				tx,
+				buildRoundRobinFixtures({
+					seasonId: comp.id,
+					seasonPlayerIds: seasonPlayerValues.map((sp) => sp.id),
+					rounds: input.rounds,
+					now,
+				})
+			);
 		}
 
 		return comp;

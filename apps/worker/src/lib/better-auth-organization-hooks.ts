@@ -4,6 +4,7 @@ import { guest, player, season, seasonPlayer } from "../db/schema";
 import { createId } from "../utils/id-util";
 import type { DrizzleDB } from "../db";
 import { withTransaction } from "../db";
+import { rebuildFixturesForUnplayedSeasons } from "../repositories/season-repository";
 
 /**
  * Creates a player record for a user in an organization and adds them to ongoing/future seasons
@@ -56,6 +57,10 @@ async function createPlayerForUser({
 					updatedAt: now,
 				}))
 			);
+			await rebuildFixturesForUnplayedSeasons({
+				db: tx,
+				seasonIds: ongoingAndFutureSeasons.map((s) => s.id),
+			});
 		}
 
 		return { playerId };
