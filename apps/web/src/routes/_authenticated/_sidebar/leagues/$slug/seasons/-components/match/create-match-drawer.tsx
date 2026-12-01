@@ -146,6 +146,9 @@ export function CreateMatchDialog({ isOpen, onClose, seasonSlug }: CreateMatchDi
 				// SSE broadcasts handle the full invalidation for all connected users.
 				queryClient.invalidateQueries(trpc.match.getAll.queryFilter({ seasonSlug }));
 				queryClient.invalidateQueries({
+					queryKey: trpc.season.getFixtures.queryKey({ seasonSlug }),
+				});
+				queryClient.invalidateQueries({
 					queryKey: trpc.seasonPlayer.getStanding.queryKey({ seasonSlug }),
 				});
 				queryClient.invalidateQueries({ queryKey: trpc.match.getLatest.queryKey({ seasonSlug }) });

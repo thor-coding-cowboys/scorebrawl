@@ -1,5 +1,6 @@
-import { and, desc, eq, sql, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, or, sql, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { TRPCError } from "@trpc/server";
 import { newId } from "@coding-cowboys/scorebrawl-util/id-util";
 import { calculateElo, calculate1vN } from "@coding-cowboys/scorebrawl-util/elo-util";
 import type { DrizzleDB } from "../db";
@@ -696,6 +697,127 @@ export const remove = async ({
 
 		// Remove match
 		await tx.delete(match).where(and(eq(match.id, matchId), eq(match.seasonId, seasonId)));
+	});
+};
+
+const pointsFor310Result = (result: (typeof matchResult)[number]) =>
+	result === "W" ? 3 : result === "D" ? 1 : 0;
+
+export const updateScore = async ({
+	db,
+	seasonId,
+	matchId,
+	homeScore,
+	awayScore,
+	userId,
+}: {
+	db: DrizzleDB;
+	seasonId: string;
+	matchId: string;
+	homeScore: number;
+	awayScore: number;
+	userId: string;
+}) => {
+	return withTransaction(db, async (tx) => {
+		const [seasonRow] = await tx
+			.select({ scoreType: season.scoreType })
+			.from(season)
+			.where(eq(season.id, seasonId))
+			.limit(1);
+
+		if (!seasonRow) {
+			throw new TRPCError({ code: "NOT_FOUND", message: "Season not found" });
+		}
+
+		if (seasonRow.scoreType !== "3-1-0") {
+			throw new TRPCError({
+				code: "BAD_REQUEST",
+				message: "Only 3-1-0 match scores can be updated",
+			});
+		}
+
+		const [existingMatch] = await tx
+			.select({
+				id: match.id,
+				createdAt: match.createdAt,
+			})
+			.from(match)
+			.where(and(eq(match.id, matchId), eq(match.seasonId, seasonId)))
+			.limit(1);
+
+		if (!existingMatch) {
+			throw new TRPCError({ code: "NOT_FOUND", message: "Match not found" });
+		}
+
+		const matchPlayers = await tx
+			.select({
+				id: matchPlayer.id,
+				seasonPlayerId: matchPlayer.seasonPlayerId,
+				homeTeam: matchPlayer.homeTeam,
+				result: matchPlayer.result,
+			})
+			.from(matchPlayer)
+			.where(eq(matchPlayer.matchId, matchId));
+
+		const homeResult = homeScore > awayScore ? "W" : homeScore < awayScore ? "L" : "D";
+		const awayResult = homeResult === "W" ? "L" : homeResult === "L" ? "W" : "D";
+		const now = new Date();
+
+		for (const player of matchPlayers) {
+			const nextResult = player.homeTeam ? homeResult : awayResult;
+			const delta = pointsFor310Result(nextResult) - pointsFor310Result(player.result);
+
+			await tx
+				.update(matchPlayer)
+				.set({
+					result: nextResult,
+					scoreAfter: sql`${matchPlayer.scoreAfter} + ${delta}`,
+					updatedAt: now,
+				})
+				.where(eq(matchPlayer.id, player.id));
+
+			if (delta === 0) continue;
+
+			await tx
+				.update(seasonPlayer)
+				.set({ score: sql`${seasonPlayer.score} + ${delta}`, updatedAt: now })
+				.where(eq(seasonPlayer.id, player.seasonPlayerId));
+
+			const laterMatchIds = tx
+				.select({ id: match.id })
+				.from(match)
+				.where(
+					and(
+						eq(match.seasonId, seasonId),
+						or(
+							gt(match.createdAt, existingMatch.createdAt),
+							and(eq(match.createdAt, existingMatch.createdAt), gt(match.id, matchId))
+						)
+					)
+				);
+
+			await tx
+				.update(matchPlayer)
+				.set({
+					scoreBefore: sql`${matchPlayer.scoreBefore} + ${delta}`,
+					scoreAfter: sql`${matchPlayer.scoreAfter} + ${delta}`,
+					updatedAt: now,
+				})
+				.where(
+					and(
+						eq(matchPlayer.seasonPlayerId, player.seasonPlayerId),
+						inArray(matchPlayer.matchId, laterMatchIds)
+					)
+				);
+		}
+
+		const [updatedMatch] = await tx
+			.update(match)
+			.set({ homeScore, awayScore, updatedBy: userId, updatedAt: now })
+			.where(and(eq(match.id, matchId), eq(match.seasonId, seasonId)))
+			.returning();
+
+		return updatedMatch;
 	});
 };
 

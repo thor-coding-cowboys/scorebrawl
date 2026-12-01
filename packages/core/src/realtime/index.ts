@@ -54,6 +54,7 @@ export interface SeasonRealtimeMatchDeleteData {
 
 export type StandingsUpdateReason =
 	| "match:create"
+	| "match:update"
 	| "match:remove"
 	| "session:record-result"
 	| "session:delete-last-match";
