@@ -78,6 +78,34 @@ const FixtureRow = ({ fixture, seasonSlug }: { fixture: Fixture; seasonSlug: str
 	const [homeScore, setHomeScore] = useState<number | null>(null);
 	const [awayScore, setAwayScore] = useState<number | null>(null);
 
+	const invalidateFixtureQueries = async () => {
+		// Fixtures must be invalidated immediately (not covered by SSE)
+		await queryClient.invalidateQueries({
+			queryKey: trpc.season.getFixtures.queryKey({ seasonSlug }),
+		});
+		// Standings for immediate feedback; SSE handles the rest for other users
+		await queryClient.invalidateQueries({
+			queryKey: trpc.seasonPlayer.getStanding.queryKey({ seasonSlug }),
+		});
+		await queryClient.invalidateQueries({
+			queryKey: trpc.match.getLatest.queryKey({ seasonSlug }),
+		});
+	};
+
+	const onSaved = async (message: string) => {
+		await invalidateFixtureQueries();
+		setIsSubmitting(false);
+		setAwayScore(null);
+		setHomeScore(null);
+		toast.success(message);
+	};
+
+	const onSaveFailed = (err: Error) => {
+		setIsSubmitting(false);
+		setShowMatchCreate(true);
+		toast.error(err.message);
+	};
+
 	const { mutate: createFromFixture } = useMutation({
 		mutationFn: async (data: {
 			seasonSlug: string;
@@ -87,28 +115,21 @@ const FixtureRow = ({ fixture, seasonSlug }: { fixture: Fixture; seasonSlug: str
 		}) => {
 			return await trpcClient.match.createFromFixture.mutate(data);
 		},
-		onSuccess: async () => {
-			// Fixtures must be invalidated immediately (not covered by SSE)
-			await queryClient.invalidateQueries({
-				queryKey: trpc.season.getFixtures.queryKey({ seasonSlug }),
-			});
-			// Standings for immediate feedback; SSE handles the rest for other users
-			await queryClient.invalidateQueries({
-				queryKey: trpc.seasonPlayer.getStanding.queryKey({ seasonSlug }),
-			});
-			await queryClient.invalidateQueries({
-				queryKey: trpc.match.getLatest.queryKey({ seasonSlug }),
-			});
-			setIsSubmitting(false);
-			setAwayScore(null);
-			setHomeScore(null);
-			toast.success("Match created successfully");
+		onSuccess: () => onSaved("Match created successfully"),
+		onError: onSaveFailed,
+	});
+
+	const { mutate: updateFromFixture } = useMutation({
+		mutationFn: async (data: {
+			seasonSlug: string;
+			homeScore: number;
+			awayScore: number;
+			fixtureId: string;
+		}) => {
+			return await trpcClient.match.updateFromFixture.mutate(data);
 		},
-		onError: () => {
-			setIsSubmitting(false);
-			setShowMatchCreate(true);
-			toast.error("Failed to create match. Please try again.");
-		},
+		onSuccess: () => onSaved("Match updated successfully"),
+		onError: onSaveFailed,
 	});
 
 	const homePlayer = {
@@ -226,12 +247,17 @@ const FixtureRow = ({ fixture, seasonSlug }: { fixture: Fixture; seasonSlug: str
 							onClick={() => {
 								setShowMatchCreate(false);
 								setIsSubmitting(true);
-								createFromFixture({
+								const data = {
 									seasonSlug,
 									homeScore: homeScore ?? 0,
 									awayScore: awayScore ?? 0,
 									fixtureId: fixture.id,
-								});
+								};
+								if (fixture.matchId) {
+									updateFromFixture(data);
+								} else {
+									createFromFixture(data);
+								}
 							}}
 						>
 							<Tick01Icon size={14} className="text-green-500" />
@@ -253,16 +279,18 @@ const FixtureRow = ({ fixture, seasonSlug }: { fixture: Fixture; seasonSlug: str
 					<Button
 						variant="ghost"
 						size="sm"
-						disabled={Boolean(fixture.matchId || isSubmitting)}
-						onClick={() => setShowMatchCreate(true)}
+						disabled={isSubmitting}
+						onClick={() => {
+							setHomeScore(fixture.homeScore ?? 0);
+							setAwayScore(fixture.awayScore ?? 0);
+							setShowMatchCreate(true);
+						}}
 						className="h-8 w-8 p-0"
 					>
-						{!fixture.matchId && isSubmitting ? (
+						{isSubmitting ? (
 							<Loading03Icon className="h-4 w-4 animate-spin" />
 						) : (
-							<PencilEdit01Icon
-								className={cn("h-4 w-4", (fixture.matchId || isSubmitting) && "opacity-0")}
-							/>
+							<PencilEdit01Icon className={cn("h-4 w-4", isSubmitting && "opacity-0")} />
 						)}
 					</Button>
 				)}

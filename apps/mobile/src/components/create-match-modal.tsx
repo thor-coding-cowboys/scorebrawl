@@ -179,6 +179,9 @@ export function CreateMatchModal({ isOpen, onClose, seasonSlug, season }: Create
 			queryKey: trpc.seasonPlayer.getStanding.queryKey({ seasonSlug }),
 		});
 		queryClient.invalidateQueries({
+			queryKey: trpc.season.getFixtures.queryKey({ seasonSlug }),
+		});
+		queryClient.invalidateQueries({
 			queryKey: trpc.seasonTeam.getStanding.queryKey({ seasonSlug }),
 		});
 	};

@@ -516,6 +516,177 @@ describe("match router", () => {
 	});
 });
 
+describe("match router — fixture seasons", () => {
+	async function createFixtureSeason(rounds: number) {
+		const ctx = await createAuthContext();
+		const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+		await createPlayers(ctx, 2);
+		const season = await client.season.create.mutate({
+			name: "Fixture Season",
+			initialScore: 0,
+			scoreType: "3-1-0",
+			kFactor: -1,
+			rounds,
+			startDate: new Date(),
+		});
+		const fixtures = await client.season.getFixtures.query({ seasonSlug: season.slug });
+		return { ctx, client, season, fixtures };
+	}
+
+	it("claims the matching fixture when a match is recorded", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(1);
+		const fixture = fixtures[0]!;
+
+		const created = await client.match.create.mutate({
+			seasonSlug: season.slug,
+			homeScore: 2,
+			awayScore: 1,
+			homeTeamPlayerIds: [fixture.homePlayerId],
+			awayTeamPlayerIds: [fixture.awayPlayerId],
+		});
+
+		const updated = await client.season.getFixtures.query({ seasonSlug: season.slug });
+		expect(updated.find((f) => f.id === fixture.id)?.matchId).toBe(created.id);
+	});
+
+	it("rejects recording the same fixture twice", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(1);
+		const fixture = fixtures[0]!;
+		const input = {
+			seasonSlug: season.slug,
+			homeScore: 2,
+			awayScore: 1,
+			homeTeamPlayerIds: [fixture.homePlayerId],
+			awayTeamPlayerIds: [fixture.awayPlayerId],
+		};
+
+		await client.match.create.mutate(input);
+
+		await expect(client.match.create.mutate(input)).rejects.toThrow(/match already registered/i);
+	});
+
+	it("allows a pairing to be played once per scheduled round", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(2);
+		expect(fixtures).toHaveLength(2);
+		const fixture = fixtures[0]!;
+		const input = {
+			seasonSlug: season.slug,
+			homeScore: 1,
+			awayScore: 1,
+			homeTeamPlayerIds: [fixture.homePlayerId],
+			awayTeamPlayerIds: [fixture.awayPlayerId],
+		};
+
+		await client.match.create.mutate(input);
+		await client.match.create.mutate(input);
+
+		await expect(client.match.create.mutate(input)).rejects.toThrow(/match already registered/i);
+	});
+
+	it("matches the fixture when home and away are swapped", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(1);
+		const fixture = fixtures[0]!;
+
+		const created = await client.match.create.mutate({
+			seasonSlug: season.slug,
+			homeScore: 1,
+			awayScore: 3,
+			homeTeamPlayerIds: [fixture.awayPlayerId],
+			awayTeamPlayerIds: [fixture.homePlayerId],
+		});
+
+		const updated = await client.season.getFixtures.query({ seasonSlug: season.slug });
+		const played = updated.find((f) => f.id === fixture.id);
+		expect(played?.matchId).toBe(created.id);
+		expect(played?.homeScore).toBe(3);
+		expect(played?.awayScore).toBe(1);
+	});
+
+	it("updates a played fixture result in place", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(1);
+		const fixture = fixtures[0]!;
+
+		const created = await client.match.createFromFixture.mutate({
+			seasonSlug: season.slug,
+			homeScore: 2,
+			awayScore: 1,
+			fixtureId: fixture.id,
+		});
+
+		const updated = await client.match.updateFromFixture.mutate({
+			seasonSlug: season.slug,
+			homeScore: 1,
+			awayScore: 2,
+			fixtureId: fixture.id,
+		});
+
+		expect(updated?.id).toBe(created.id);
+
+		const seasonFixtures = await client.season.getFixtures.query({ seasonSlug: season.slug });
+		const played = seasonFixtures.find((f) => f.id === fixture.id);
+		expect(played?.matchId).toBe(created.id);
+		expect(played?.homeScore).toBe(1);
+		expect(played?.awayScore).toBe(2);
+
+		const standing = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+		expect(standing.find((p) => p.id === fixture.homePlayerId)?.score).toBe(0);
+		expect(standing.find((p) => p.id === fixture.awayPlayerId)?.score).toBe(3);
+	});
+
+	it("shifts later match history when an earlier result is edited", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(2);
+		const [first, second] = fixtures;
+
+		await client.match.createFromFixture.mutate({
+			seasonSlug: season.slug,
+			homeScore: 1,
+			awayScore: 0,
+			fixtureId: first!.id,
+		});
+		const secondMatch = await client.match.createFromFixture.mutate({
+			seasonSlug: season.slug,
+			homeScore: 0,
+			awayScore: 1,
+			fixtureId: second!.id,
+		});
+
+		await client.match.updateFromFixture.mutate({
+			seasonSlug: season.slug,
+			homeScore: 0,
+			awayScore: 1,
+			fixtureId: first!.id,
+		});
+
+		const history = await client.match.getById.query({
+			seasonSlug: season.slug,
+			matchId: secondMatch.id,
+		});
+		const homeRow = history?.players.find((p) => p.seasonPlayerId === first!.homePlayerId);
+		const awayRow = history?.players.find((p) => p.seasonPlayerId === first!.awayPlayerId);
+		expect(homeRow?.scoreBefore).toBe(0);
+		expect(homeRow?.scoreAfter).toBe(3);
+		expect(awayRow?.scoreBefore).toBe(3);
+		expect(awayRow?.scoreAfter).toBe(3);
+
+		const standing = await client.seasonPlayer.getStanding.query({ seasonSlug: season.slug });
+		expect(standing.find((p) => p.id === first!.homePlayerId)?.score).toBe(3);
+		expect(standing.find((p) => p.id === first!.awayPlayerId)?.score).toBe(3);
+	});
+
+	it("rejects updating a fixture without a match", async () => {
+		const { client, season, fixtures } = await createFixtureSeason(1);
+
+		await expect(
+			client.match.updateFromFixture.mutate({
+				seasonSlug: season.slug,
+				homeScore: 1,
+				awayScore: 0,
+				fixtureId: fixtures[0]!.id,
+			})
+		).rejects.toThrow(/no match to update/i);
+	});
+});
+
 describe("match router — pagination", () => {
 	it("pages matches newest first and keeps the total for the season", async () => {
 		const ctx = await createAuthContext();

@@ -476,6 +476,40 @@ export const findFixtureById = async ({
 	return f;
 };
 
+export const findUnplayedFixtureForMatchup = async ({
+	db,
+	seasonId,
+	homeTeamPlayerIds,
+	awayTeamPlayerIds,
+}: {
+	db: DrizzleDB;
+	seasonId: string;
+	homeTeamPlayerIds: string[];
+	awayTeamPlayerIds: string[];
+}) => {
+	if (homeTeamPlayerIds.length !== 1 || awayTeamPlayerIds.length !== 1) return undefined;
+
+	const [homePlayerId] = homeTeamPlayerIds;
+	const [awayPlayerId] = awayTeamPlayerIds;
+
+	const [f] = await db
+		.select()
+		.from(fixture)
+		.where(
+			and(
+				eq(fixture.seasonId, seasonId),
+				isNull(fixture.matchId),
+				or(
+					and(eq(fixture.homePlayerId, homePlayerId), eq(fixture.awayPlayerId, awayPlayerId)),
+					and(eq(fixture.homePlayerId, awayPlayerId), eq(fixture.awayPlayerId, homePlayerId))
+				)
+			)
+		)
+		.orderBy(asc(fixture.round), asc(fixture.createdAt))
+		.limit(1);
+	return f;
+};
+
 export const assignMatchToFixture = async ({
 	db,
 	seasonId,
@@ -487,10 +521,12 @@ export const assignMatchToFixture = async ({
 	fixtureId: string;
 	matchId: string;
 }) => {
-	await db
+	const [assigned] = await db
 		.update(fixture)
 		.set({ matchId })
-		.where(and(eq(fixture.seasonId, seasonId), eq(fixture.id, fixtureId)));
+		.where(and(eq(fixture.seasonId, seasonId), eq(fixture.id, fixtureId), isNull(fixture.matchId)))
+		.returning({ id: fixture.id });
+	return assigned;
 };
 
 export const slugifySeasonName = async ({ db, name }: { db: DrizzleDB; name: string }) => {

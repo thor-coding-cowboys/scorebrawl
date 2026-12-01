@@ -345,7 +345,7 @@ function NextMatchCard({
 			setAwayScore(0);
 			toast.success("Match logged");
 		},
-		onError: () => toast.error("Failed to log match"),
+		onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to log match"),
 	});
 
 	const nextFixture = fixtures?.find((f: Fixture) => !f.matchId);
