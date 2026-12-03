@@ -259,6 +259,32 @@ export const playerRouter = {
 			});
 		}),
 
+	getSeasonProfile: seasonProcedure
+		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
+		.query(async ({ input, ctx }) => {
+			const [enrollment] = await ctx.db
+				.select({ id: seasonPlayer.id })
+				.from(seasonPlayer)
+				.where(
+					and(eq(seasonPlayer.seasonId, ctx.season.id), eq(seasonPlayer.playerId, input.playerId))
+				)
+				.limit(1);
+
+			if (!enrollment) {
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: "Player not in season",
+				});
+			}
+
+			return playerRepository.getSeasonProfile({
+				db: ctx.db,
+				seasonId: ctx.season.id,
+				seasonPlayerId: enrollment.id,
+				recentLimit: 10,
+			});
+		}),
+
 	setDisabled: leagueEditorProcedure
 		.input(z.object({ playerId: z.string(), disabled: z.boolean() }))
 		.mutation(async ({ input, ctx }) => {
