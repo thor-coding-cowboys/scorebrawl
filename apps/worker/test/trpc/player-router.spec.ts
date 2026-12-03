@@ -55,6 +55,27 @@ describe("player router", () => {
 		expect(result.id).toBe(players[0].id);
 	});
 
+	it("gets player profile data within an active 3-1-0 season", async () => {
+		const ctx = await createAuthContext();
+		const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+		const players = await createPlayers(ctx, 2);
+		const season = await client.season.create.mutate({
+			name: "Points Season",
+			initialScore: 0,
+			scoreType: "3-1-0",
+			kFactor: -1,
+			rounds: 1,
+			startDate: addDays(startOfDay(new Date()), -1),
+		});
+		const input = { seasonSlug: season.slug, playerId: players[0].id };
+
+		const player = await client.player.getById.query(input);
+		const recentMatches = await client.player.getRecentMatchesWithTeams.query(input);
+
+		expect(player.id).toBe(players[0].id);
+		expect(recentMatches).toEqual([]);
+	});
+
 	describe("player profile endpoints", () => {
 		it("returns null for best season when player has no seasons", async () => {
 			const ctx = await createAuthContext();

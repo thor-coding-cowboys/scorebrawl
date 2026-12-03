@@ -16,35 +16,6 @@ import {
 	activeOrgProcedure,
 } from "../trpc";
 
-const checkSeasonSupportsPlayerProfiles = async ({
-	db,
-	leagueId,
-}: {
-	db: Parameters<typeof seasonRepository.findActive>[0]["db"];
-	leagueId: string;
-}) => {
-	const activeSeason = await seasonRepository.findActive({
-		db,
-		leagueId,
-	});
-
-	if (!activeSeason) {
-		throw new TRPCError({
-			code: "NOT_FOUND",
-			message: "No active season found",
-		});
-	}
-
-	if (activeSeason.scoreType === "3-1-0") {
-		throw new TRPCError({
-			code: "BAD_REQUEST",
-			message: "Player profiles are not available for 3-1-0 seasons",
-		});
-	}
-
-	return activeSeason;
-};
-
 export const playerRouter = {
 	getMyPlayer: activeOrgProcedure.query(async ({ ctx }) => {
 		const userId = ctx.authentication.user.id;
@@ -65,11 +36,6 @@ export const playerRouter = {
 	getById: seasonProcedure
 		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
 		.query(async ({ input, ctx }) => {
-			await checkSeasonSupportsPlayerProfiles({
-				db: ctx.db,
-				leagueId: ctx.organizationId,
-			});
-
 			const player = await playerRepository.getById({
 				db: ctx.db,
 				playerId: input.playerId,
@@ -89,11 +55,6 @@ export const playerRouter = {
 	getEloProgression: seasonProcedure
 		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
 		.query(async ({ input, ctx }) => {
-			await checkSeasonSupportsPlayerProfiles({
-				db: ctx.db,
-				leagueId: ctx.organizationId,
-			});
-
 			// Get season player ID from player ID
 			const seasonPlayers = await seasonPlayerRepository.findAll({
 				db: ctx.db,
@@ -117,11 +78,6 @@ export const playerRouter = {
 	getRecentMatches: seasonProcedure
 		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
 		.query(async ({ input, ctx }) => {
-			await checkSeasonSupportsPlayerProfiles({
-				db: ctx.db,
-				leagueId: ctx.organizationId,
-			});
-
 			const seasonPlayers = await seasonPlayerRepository.findAll({
 				db: ctx.db,
 				seasonId: ctx.season.id,
@@ -145,11 +101,6 @@ export const playerRouter = {
 	getPlayerStats: seasonProcedure
 		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
 		.query(async ({ input, ctx }) => {
-			await checkSeasonSupportsPlayerProfiles({
-				db: ctx.db,
-				leagueId: ctx.organizationId,
-			});
-
 			const seasonPlayers = await seasonPlayerRepository.findAll({
 				db: ctx.db,
 				seasonId: ctx.season.id,
@@ -288,11 +239,6 @@ export const playerRouter = {
 	getRecentMatchesWithTeams: seasonProcedure
 		.input(z.object({ seasonSlug: z.string(), playerId: z.string() }))
 		.query(async ({ input, ctx }) => {
-			await checkSeasonSupportsPlayerProfiles({
-				db: ctx.db,
-				leagueId: ctx.organizationId,
-			});
-
 			const seasonPlayers = await seasonPlayerRepository.findAll({
 				db: ctx.db,
 				seasonId: ctx.season.id,
