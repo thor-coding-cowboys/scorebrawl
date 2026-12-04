@@ -130,6 +130,52 @@ describe("player router", () => {
 				})
 			).rejects.toThrow();
 		});
+
+		it("names the home and away teams of recent 2v2 matches", async () => {
+			const ctx = await createAuthContext({ user: { name: "Ari Home" } });
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			const players = await createPlayers(ctx, 4, { names: ["Bea B", "Cal C", "Dex D"] });
+			const season = await client.season.create.mutate({
+				name: "Team Season",
+				initialScore: 1000,
+				scoreType: "elo",
+				kFactor: 32,
+				startDate: addDays(startOfDay(new Date()), -1),
+			});
+			const seasonPlayers = await client.seasonPlayer.getAll.query({ seasonSlug: season.slug });
+			const seasonPlayerId = (playerId: string) =>
+				seasonPlayers.find((sp) => sp.playerId === playerId)?.id ?? "";
+			const [ari, bea, cal, dex] = players.map((p) => seasonPlayerId(p.id));
+
+			await client.match.create.mutate({
+				seasonSlug: season.slug,
+				homeScore: 2,
+				awayScore: 1,
+				homeTeamPlayerIds: [ari, bea],
+				awayTeamPlayerIds: [cal, dex],
+			});
+			await client.match.create.mutate({
+				seasonSlug: season.slug,
+				homeScore: 2,
+				awayScore: 2,
+				homeTeamPlayerIds: [cal, dex],
+				awayTeamPlayerIds: [ari, bea],
+			});
+
+			const recent = await client.player.getRecentMatchesWithTeams.query({
+				seasonSlug: season.slug,
+				playerId: players[0].id,
+			});
+
+			expect(
+				recent
+					.map((m) => [m.homeTeamName, m.awayTeamName])
+					.toSorted(([a], [b]) => a.localeCompare(b))
+			).toEqual([
+				["Ari & Bea", "Cal & Dex"],
+				["Cal & Dex", "Ari & Bea"],
+			]);
+		});
 	});
 
 	describe("createGuestPlayer", () => {

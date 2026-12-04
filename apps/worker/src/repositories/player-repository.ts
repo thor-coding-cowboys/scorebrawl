@@ -1,4 +1,4 @@
-import { and, count, desc, eq, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DrizzleDB } from "../db";
 import { user } from "../db/schema/auth-schema";
 import {
@@ -318,7 +318,6 @@ export const getRecentMatchesWithTeams = async ({
 	seasonPlayerId: string;
 	limit: number;
 }) => {
-	// Get matches with team names
 	const matches = await db
 		.select({
 			id: matchPlayer.id,
@@ -341,78 +340,36 @@ export const getRecentMatchesWithTeams = async ({
 		return [];
 	}
 
-	// Batch fetch all teams for these matches in one query
 	const matchIds = matches.map((m) => m.matchId);
 	const teamRows = await db
 		.select({
 			matchId: matchTeam.matchId,
 			teamName: leagueTeam.name,
-			result: matchTeam.result,
-			seasonTeamId: seasonTeam.id,
+			isHome: sql<number>`EXISTS (
+				SELECT 1 FROM league_team_player ltp
+				INNER JOIN season_player sp ON sp.player_id = ltp.player_id AND sp.season_id = ${seasonTeam.seasonId}
+				INNER JOIN match_player mp ON mp.season_player_id = sp.id AND mp.match_id = ${matchTeam.matchId}
+				WHERE ltp.league_team_id = ${seasonTeam.leagueTeamId} AND mp.home_team = 1
+			)`,
 		})
 		.from(matchTeam)
 		.innerJoin(seasonTeam, eq(matchTeam.seasonTeamId, seasonTeam.id))
 		.innerJoin(leagueTeam, eq(seasonTeam.leagueTeamId, leagueTeam.id))
-		.where(sql`${matchTeam.matchId} IN ${matchIds}`);
+		.where(inArray(matchTeam.matchId, matchIds));
 
-	// Group teams by match
-	const teamsByMatch = new Map<string, typeof teamRows>();
+	const teamNamesByMatch = new Map<string, { home?: string; away?: string }>();
 	for (const row of teamRows) {
-		const existing = teamsByMatch.get(row.matchId) || [];
-		existing.push(row);
-		teamsByMatch.set(row.matchId, existing);
+		const names = teamNamesByMatch.get(row.matchId) ?? {};
+		names[row.isHome ? "home" : "away"] = row.teamName;
+		teamNamesByMatch.set(row.matchId, names);
 	}
 
-	// Determine which team is home/away for each match by checking match_player.homeTeam
-	// Constrain to the two known seasonTeamIds for each match to avoid cross-season contamination
-	const homeTeamByMatch = new Map<string, string>(); // matchId -> seasonTeamId of home team
-
-	for (const matchId of matchIds) {
-		const teams = teamsByMatch.get(matchId) || [];
-		if (teams.length !== 2) continue;
-
-		const [team1, team2] = teams;
-
-		const [homeTeamCheck] = await db
-			.select({
-				seasonTeamId: seasonTeam.id,
-			})
-			.from(matchPlayer)
-			.innerJoin(seasonPlayer, eq(matchPlayer.seasonPlayerId, seasonPlayer.id))
-			.innerJoin(seasonTeam, eq(seasonPlayer.seasonId, seasonTeam.seasonId))
-			.where(
-				and(
-					eq(matchPlayer.matchId, matchId),
-					eq(matchPlayer.homeTeam, true),
-					or(eq(seasonTeam.id, team1.seasonTeamId), eq(seasonTeam.id, team2.seasonTeamId))
-				)
-			)
-			.limit(1);
-
-		if (homeTeamCheck) {
-			homeTeamByMatch.set(matchId, homeTeamCheck.seasonTeamId);
-		}
-	}
-
-	// Build result without N+1
 	return matches.map((m) => {
-		const teams = teamsByMatch.get(m.matchId) || [];
-		const homeSeasonTeamId = homeTeamByMatch.get(m.matchId);
-
-		// If we know which team is home, use that; otherwise default to first team as home
-		const homeTeam = homeSeasonTeamId
-			? teams.find((t) => t.seasonTeamId === homeSeasonTeamId)
-			: teams[0];
-		const awayTeam = homeSeasonTeamId
-			? teams.find((t) => t.seasonTeamId !== homeSeasonTeamId)
-			: teams[1];
-
+		const names = teamNamesByMatch.get(m.matchId);
 		return {
 			...m,
-			homeTeamName: homeTeam?.teamName ?? teams[0]?.teamName ?? "Team A",
-			awayTeamName: awayTeam?.teamName ?? teams[1]?.teamName ?? "Team B",
-			homeScore: m.homeScore,
-			awayScore: m.awayScore,
+			homeTeamName: names?.home ?? "Team A",
+			awayTeamName: names?.away ?? "Team B",
 		};
 	});
 };
