@@ -76,6 +76,37 @@ describe("match router", () => {
 		).rejects.toThrow("Teams must have equal number of players");
 	});
 
+	it("fails to create match with the same player on both teams", async () => {
+		const ctx = await createAuthContext();
+		const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+
+		await createPlayers(ctx, 4);
+		const season = await client.season.create.mutate({
+			name: "Test Season",
+			initialScore: 1000,
+			scoreType: "elo",
+			kFactor: 32,
+			startDate: new Date(),
+		});
+
+		const seasonPlayers = await client.seasonPlayer.getAll.query({
+			seasonSlug: season.slug,
+		});
+
+		await expect(
+			client.match.create.mutate({
+				seasonSlug: season.slug,
+				homeScore: 2,
+				awayScore: 1,
+				homeTeamPlayerIds: [seasonPlayers[0].id, seasonPlayers[1].id],
+				awayTeamPlayerIds: [seasonPlayers[1].id, seasonPlayers[2].id],
+			})
+		).rejects.toThrow("A player can only appear once in a match");
+
+		const result = await client.match.getAll.query({ seasonSlug: season.slug });
+		expect(result.total).toBe(0);
+	});
+
 	it("fails to create match with empty teams", async () => {
 		const ctx = await createAuthContext();
 		const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
