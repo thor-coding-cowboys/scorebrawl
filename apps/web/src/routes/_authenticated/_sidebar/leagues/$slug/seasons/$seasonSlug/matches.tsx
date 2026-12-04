@@ -56,7 +56,7 @@ function MatchesPage() {
 	const setIsCreateMatchOpen = (open: boolean) => {
 		navigate({ search: open ? { addMatch: true } : {}, replace: !open });
 	};
-	const [isRemoveDialogOpen, setIsRemoveDialogOpen] = useState(false);
+	const [matchIdToRemove, setMatchIdToRemove] = useState<string | null>(null);
 
 	const { data, isLoading, isFetchingNextPage, hasNextPage, fetchNextPage } = useInfiniteQuery({
 		queryKey: ["infinite-matches", seasonId],
@@ -83,6 +83,9 @@ function MatchesPage() {
 	const matches = data?.pages.flatMap((page) => page.matches) ?? [];
 	const total = data?.pages[0]?.total ?? 0;
 	const latestMatch = matches[0];
+	const canRemoveAnyMatch = season?.scoreType === "3-1-0";
+	const canRemoveMatches = canDeleteMatches && !isSeasonLocked;
+	const matchToRemove = matches.find((m) => m.id === matchIdToRemove);
 
 	const parentRef = useRef<HTMLDivElement>(null);
 
@@ -192,11 +195,11 @@ function MatchesPage() {
 						<div className="flex flex-col flex-1 gap-4 min-h-0">
 							<div className="flex items-center justify-between">
 								<h3 className="text-lg font-medium">Matches</h3>
-								{canDeleteMatches && !isSeasonLocked && latestMatch && (
+								{canRemoveMatches && !canRemoveAnyMatch && latestMatch && (
 									<Button
 										variant="ghost"
 										size="sm"
-										onClick={() => setIsRemoveDialogOpen(true)}
+										onClick={() => setMatchIdToRemove(latestMatch.id)}
 										className="text-muted-foreground hover:text-destructive"
 									>
 										<span className="hidden sm:inline">Remove Latest</span>
@@ -230,9 +233,23 @@ function MatchesPage() {
 														width: "100%",
 														transform: `translateY(${virtualItem.start}px)`,
 													}}
-													className="hover:bg-muted/50 transition-colors border-b border-border/50 last:border-b-0 py-3 px-2 overflow-hidden"
+													className="hover:bg-muted/50 transition-colors border-b border-border/50 last:border-b-0 py-3 px-2 overflow-hidden flex items-center gap-2"
 												>
-													<MatchRow match={match} />
+													<div className="flex-1 min-w-0">
+														<MatchRow match={match} />
+													</div>
+													{canRemoveMatches && canRemoveAnyMatch && (
+														<Button
+															variant="ghost"
+															size="icon"
+															onClick={() => setMatchIdToRemove(match.id)}
+															className="shrink-0 text-muted-foreground hover:text-destructive"
+															aria-label="Remove match"
+															data-testid={`remove-match-button-${match.id}`}
+														>
+															<HugeiconsIcon icon={Delete01Icon} className="size-4" />
+														</Button>
+													)}
 												</div>
 											);
 										})}
@@ -261,12 +278,15 @@ function MatchesPage() {
 					seasonSlug={seasonSlug}
 				/>
 			)}
-			{seasonId && latestMatch && (
+			{seasonId && matchToRemove && (
 				<RemoveMatchDialog
-					isOpen={isRemoveDialogOpen}
-					onClose={() => setIsRemoveDialogOpen(false)}
-					matchId={latestMatch.id}
-					matchInfo={latestMatch}
+					isOpen
+					onClose={() => setMatchIdToRemove(null)}
+					onSuccess={() =>
+						queryClient.invalidateQueries({ queryKey: ["infinite-matches", seasonId] })
+					}
+					matchId={matchToRemove.id}
+					matchInfo={matchToRemove}
 					seasonSlug={seasonSlug}
 				/>
 			)}

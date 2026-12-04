@@ -645,6 +645,115 @@ function checkTeamThresholds(
 	};
 }
 
+const pointsFor310Result = (result: (typeof matchResult)[number]) =>
+	result === "W" ? 3 : result === "D" ? 1 : 0;
+
+const laterMatchIdsQuery = (
+	tx: DbOrTx,
+	{ seasonId, matchId, createdAt }: { seasonId: string; matchId: string; createdAt: Date }
+) =>
+	tx
+		.select({ id: match.id })
+		.from(match)
+		.where(
+			and(
+				eq(match.seasonId, seasonId),
+				or(
+					gt(match.createdAt, createdAt),
+					and(eq(match.createdAt, createdAt), gt(match.id, matchId))
+				)
+			)
+		);
+
+const revert310Points = async (
+	tx: DbOrTx,
+	{ seasonId, matchId, createdAt }: { seasonId: string; matchId: string; createdAt: Date }
+) => {
+	const laterMatchIds = laterMatchIdsQuery(tx, { seasonId, matchId, createdAt });
+	const now = new Date();
+
+	const matchPlayers = await tx
+		.select({ seasonPlayerId: matchPlayer.seasonPlayerId, result: matchPlayer.result })
+		.from(matchPlayer)
+		.where(eq(matchPlayer.matchId, matchId));
+
+	for (const mp of matchPlayers) {
+		const points = pointsFor310Result(mp.result);
+		if (points === 0) continue;
+
+		await tx
+			.update(seasonPlayer)
+			.set({ score: sql`${seasonPlayer.score} - ${points}`, updatedAt: now })
+			.where(eq(seasonPlayer.id, mp.seasonPlayerId));
+
+		await tx
+			.update(matchPlayer)
+			.set({
+				scoreBefore: sql`${matchPlayer.scoreBefore} - ${points}`,
+				scoreAfter: sql`${matchPlayer.scoreAfter} - ${points}`,
+				updatedAt: now,
+			})
+			.where(
+				and(
+					eq(matchPlayer.seasonPlayerId, mp.seasonPlayerId),
+					inArray(matchPlayer.matchId, laterMatchIds)
+				)
+			);
+	}
+
+	const matchTeams = await tx
+		.select({ seasonTeamId: matchTeam.seasonTeamId, result: matchTeam.result })
+		.from(matchTeam)
+		.where(eq(matchTeam.matchId, matchId));
+
+	for (const mt of matchTeams) {
+		const points = pointsFor310Result(mt.result);
+		if (points === 0) continue;
+
+		await tx
+			.update(seasonTeam)
+			.set({ score: sql`${seasonTeam.score} - ${points}`, updatedAt: now })
+			.where(eq(seasonTeam.id, mt.seasonTeamId));
+
+		await tx
+			.update(matchTeam)
+			.set({
+				scoreBefore: sql`${matchTeam.scoreBefore} - ${points}`,
+				scoreAfter: sql`${matchTeam.scoreAfter} - ${points}`,
+				updatedAt: now,
+			})
+			.where(
+				and(eq(matchTeam.seasonTeamId, mt.seasonTeamId), inArray(matchTeam.matchId, laterMatchIds))
+			);
+	}
+};
+
+const revertToScoreBefore = async (tx: DbOrTx, matchId: string) => {
+	const matchPlayers = await tx
+		.select({ seasonPlayerId: matchPlayer.seasonPlayerId, scoreBefore: matchPlayer.scoreBefore })
+		.from(matchPlayer)
+		.where(eq(matchPlayer.matchId, matchId));
+
+	for (const mp of matchPlayers) {
+		await tx
+			.update(seasonPlayer)
+			.set({ score: mp.scoreBefore })
+			.where(eq(seasonPlayer.id, mp.seasonPlayerId));
+	}
+
+	const matchTeams = await tx
+		.select({ seasonTeamId: matchTeam.seasonTeamId, scoreBefore: matchTeam.scoreBefore })
+		.from(matchTeam)
+		.where(eq(matchTeam.matchId, matchId));
+
+	for (const mt of matchTeams) {
+		await tx
+			.update(seasonTeam)
+			.set({ score: mt.scoreBefore })
+			.where(eq(seasonTeam.id, mt.seasonTeamId));
+	}
+};
+
 export const remove = async ({
 	db,
 	matchId,
@@ -655,53 +764,28 @@ export const remove = async ({
 	seasonId: string;
 }) => {
 	return withTransaction(db, async (tx) => {
-		// Revert player scores
-		const matchPlayers = await tx
-			.select({
-				id: matchPlayer.id,
-				seasonPlayerId: matchPlayer.seasonPlayerId,
-				scoreBefore: matchPlayer.scoreBefore,
-			})
-			.from(matchPlayer)
-			.where(eq(matchPlayer.matchId, matchId));
+		const [target] = await tx
+			.select({ createdAt: match.createdAt, scoreType: season.scoreType })
+			.from(match)
+			.innerJoin(season, eq(season.id, match.seasonId))
+			.where(and(eq(match.id, matchId), eq(match.seasonId, seasonId)))
+			.limit(1);
 
-		for (const mp of matchPlayers) {
-			await tx
-				.update(seasonPlayer)
-				.set({ score: mp.scoreBefore })
-				.where(eq(seasonPlayer.id, mp.seasonPlayerId));
+		if (!target) {
+			throw new TRPCError({ code: "NOT_FOUND", message: "Match not found" });
 		}
 
-		// Revert team scores
-		const matchTeams = await tx
-			.select({
-				id: matchTeam.id,
-				seasonTeamId: matchTeam.seasonTeamId,
-				scoreBefore: matchTeam.scoreBefore,
-			})
-			.from(matchTeam)
-			.where(eq(matchTeam.matchId, matchId));
-
-		for (const mt of matchTeams) {
-			await tx
-				.update(seasonTeam)
-				.set({ score: mt.scoreBefore })
-				.where(eq(seasonTeam.id, mt.seasonTeamId));
+		if (target.scoreType === "3-1-0") {
+			await revert310Points(tx, { seasonId, matchId, createdAt: target.createdAt });
+		} else {
+			await revertToScoreBefore(tx, matchId);
 		}
 
-		// Remove match teams
 		await tx.delete(matchTeam).where(eq(matchTeam.matchId, matchId));
-
-		// Remove match players
 		await tx.delete(matchPlayer).where(eq(matchPlayer.matchId, matchId));
-
-		// Remove match
 		await tx.delete(match).where(and(eq(match.id, matchId), eq(match.seasonId, seasonId)));
 	});
 };
-
-const pointsFor310Result = (result: (typeof matchResult)[number]) =>
-	result === "W" ? 3 : result === "D" ? 1 : 0;
 
 export const updateScore = async ({
 	db,
@@ -783,18 +867,11 @@ export const updateScore = async ({
 				.set({ score: sql`${seasonPlayer.score} + ${delta}`, updatedAt: now })
 				.where(eq(seasonPlayer.id, player.seasonPlayerId));
 
-			const laterMatchIds = tx
-				.select({ id: match.id })
-				.from(match)
-				.where(
-					and(
-						eq(match.seasonId, seasonId),
-						or(
-							gt(match.createdAt, existingMatch.createdAt),
-							and(eq(match.createdAt, existingMatch.createdAt), gt(match.id, matchId))
-						)
-					)
-				);
+			const laterMatchIds = laterMatchIdsQuery(tx, {
+				seasonId,
+				matchId,
+				createdAt: existingMatch.createdAt,
+			});
 
 			await tx
 				.update(matchPlayer)
