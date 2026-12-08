@@ -194,6 +194,12 @@ export const create = async ({ db, input }: { db: DrizzleDB; input: MatchCreateI
 	const now = new Date();
 	const matchId = input.id ?? newId("match");
 	const allPlayerIds = [...input.homeTeamPlayerIds, ...input.awayTeamPlayerIds];
+	if (new Set(allPlayerIds).size !== allPlayerIds.length) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "A player can only appear once in a match",
+		});
+	}
 
 	// Get season data and current player scores in a single round trip.
 	const [seasonRows, seasonPlayerData] = await db.batch([

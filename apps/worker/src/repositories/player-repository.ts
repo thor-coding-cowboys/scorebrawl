@@ -1,7 +1,9 @@
-import { and, count, desc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { DrizzleDB } from "../db";
 import { user } from "../db/schema/auth-schema";
 import {
+	fixture,
 	guest,
 	leagueTeam,
 	leagueTeamPlayer,
@@ -853,6 +855,185 @@ export const getHeadToHeadStats = async ({
 			awayScore: m.awayScore,
 			player1WasHome: m.p1HomeTeam,
 			result: m.p1Result as "W" | "L" | "D",
+		})),
+	};
+};
+
+const opponentMatchPlayer = alias(matchPlayer, "opponent_match_player");
+const opponentSeasonPlayer = alias(seasonPlayer, "opponent_season_player");
+
+type MatchResult = "W" | "D" | "L";
+
+type Opponent = { playerId: string; name: string; image: string | null };
+
+type HeadToHead = Opponent & {
+	played: number;
+	wins: number;
+	draws: number;
+	losses: number;
+	goalsFor: number;
+	goalsAgainst: number;
+};
+
+const resultCounts: Record<MatchResult, "wins" | "draws" | "losses"> = {
+	W: "wins",
+	D: "draws",
+	L: "losses",
+};
+
+export const getSeasonProfile = async ({
+	db,
+	seasonId,
+	seasonPlayerId,
+	recentLimit,
+}: {
+	db: DrizzleDB;
+	seasonId: string;
+	seasonPlayerId: string;
+	recentLimit: number;
+}) => {
+	const opponentName = sql<string>`COALESCE(${user.name}, ${guest.displayName})`;
+
+	const [matchRows, fixtureRows] = await Promise.all([
+		db
+			.select({
+				matchId: matchPlayer.matchId,
+				homeTeam: matchPlayer.homeTeam,
+				result: matchPlayer.result,
+				scoreBefore: matchPlayer.scoreBefore,
+				scoreAfter: matchPlayer.scoreAfter,
+				createdAt: matchPlayer.createdAt,
+				homeScore: match.homeScore,
+				awayScore: match.awayScore,
+				opponentPlayerId: opponentSeasonPlayer.playerId,
+				opponentName,
+				opponentImage: user.image,
+			})
+			.from(matchPlayer)
+			.innerJoin(match, eq(match.id, matchPlayer.matchId))
+			.innerJoin(
+				opponentMatchPlayer,
+				and(
+					eq(opponentMatchPlayer.matchId, matchPlayer.matchId),
+					ne(opponentMatchPlayer.homeTeam, matchPlayer.homeTeam)
+				)
+			)
+			.innerJoin(
+				opponentSeasonPlayer,
+				eq(opponentSeasonPlayer.id, opponentMatchPlayer.seasonPlayerId)
+			)
+			.innerJoin(player, eq(player.id, opponentSeasonPlayer.playerId))
+			.leftJoin(user, eq(user.id, player.userId))
+			.leftJoin(guest, eq(guest.id, player.guestId))
+			.where(eq(matchPlayer.seasonPlayerId, seasonPlayerId))
+			.orderBy(desc(matchPlayer.createdAt), desc(matchPlayer.matchId), asc(opponentName)),
+		db
+			.select({
+				fixtureId: fixture.id,
+				round: fixture.round,
+				homePlayerId: fixture.homePlayerId,
+				opponentPlayerId: opponentSeasonPlayer.playerId,
+				opponentName,
+				opponentImage: user.image,
+			})
+			.from(fixture)
+			.innerJoin(
+				opponentSeasonPlayer,
+				eq(
+					opponentSeasonPlayer.id,
+					sql`CASE WHEN ${fixture.homePlayerId} = ${seasonPlayerId} THEN ${fixture.awayPlayerId} ELSE ${fixture.homePlayerId} END`
+				)
+			)
+			.innerJoin(player, eq(player.id, opponentSeasonPlayer.playerId))
+			.leftJoin(user, eq(user.id, player.userId))
+			.leftJoin(guest, eq(guest.id, player.guestId))
+			.where(
+				and(
+					eq(fixture.seasonId, seasonId),
+					isNull(fixture.matchId),
+					or(eq(fixture.homePlayerId, seasonPlayerId), eq(fixture.awayPlayerId, seasonPlayerId))
+				)
+			)
+			.orderBy(asc(fixture.round), asc(fixture.createdAt), asc(fixture.id)),
+	]);
+
+	const matches = new Map<
+		string,
+		{
+			matchId: string;
+			createdAt: Date;
+			result: MatchResult;
+			goalsFor: number;
+			goalsAgainst: number;
+			pointsGained: number;
+			opponents: Opponent[];
+		}
+	>();
+	for (const row of matchRows) {
+		const opponent = {
+			playerId: row.opponentPlayerId,
+			name: row.opponentName,
+			image: row.opponentImage,
+		};
+		const existing = matches.get(row.matchId);
+		if (existing) {
+			existing.opponents.push(opponent);
+			continue;
+		}
+		matches.set(row.matchId, {
+			matchId: row.matchId,
+			createdAt: row.createdAt,
+			result: row.result,
+			goalsFor: row.homeTeam ? row.homeScore : row.awayScore,
+			goalsAgainst: row.homeTeam ? row.awayScore : row.homeScore,
+			pointsGained: row.scoreAfter - row.scoreBefore,
+			opponents: [opponent],
+		});
+	}
+
+	const headToHead = new Map<string, HeadToHead>();
+	let goalsFor = 0;
+	let goalsAgainst = 0;
+	for (const played of matches.values()) {
+		goalsFor += played.goalsFor;
+		goalsAgainst += played.goalsAgainst;
+		for (const opponent of played.opponents) {
+			const record = headToHead.get(opponent.playerId) ?? {
+				...opponent,
+				played: 0,
+				wins: 0,
+				draws: 0,
+				losses: 0,
+				goalsFor: 0,
+				goalsAgainst: 0,
+			};
+			record.played += 1;
+			record[resultCounts[played.result]] += 1;
+			record.goalsFor += played.goalsFor;
+			record.goalsAgainst += played.goalsAgainst;
+			headToHead.set(opponent.playerId, record);
+		}
+	}
+
+	return {
+		goalsFor,
+		goalsAgainst,
+		recentResults: [...matches.values()].slice(0, recentLimit),
+		headToHead: [...headToHead.values()].sort(
+			(a, b) =>
+				b.played - a.played ||
+				b.wins * 3 + b.draws - (a.wins * 3 + a.draws) ||
+				a.name.localeCompare(b.name)
+		),
+		upcomingFixtures: fixtureRows.map((row) => ({
+			fixtureId: row.fixtureId,
+			round: row.round,
+			isHome: row.homePlayerId === seasonPlayerId,
+			opponent: {
+				playerId: row.opponentPlayerId,
+				name: row.opponentName,
+				image: row.opponentImage,
+			},
 		})),
 	};
 };

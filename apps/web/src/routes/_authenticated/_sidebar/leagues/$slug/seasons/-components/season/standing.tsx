@@ -21,10 +21,11 @@ export function Standing({ seasonSlug, leagueSlug, highlightPlayerIds }: Standin
 				leagueSlug
 					? (row) =>
 							navigate({
-								to: "/leagues/$slug/players/$leaguePlayerId",
+								to: "/leagues/$slug/seasons/$seasonSlug/players/$playerId",
 								params: {
 									slug: leagueSlug,
-									leaguePlayerId: row.playerId ?? "",
+									seasonSlug,
+									playerId: row.playerId ?? "",
 								},
 							})
 					: undefined

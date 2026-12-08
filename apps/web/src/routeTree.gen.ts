@@ -45,6 +45,7 @@ import { Route as AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugMatchesRouteIm
 import { Route as AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRouteImport } from './routes/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/index'
 import { Route as PublicSharedLeaguesLeagueIdSeasonsSeasonIdStandingsKeyRouteImport } from './routes/_public/shared/leagues/$leagueId/seasons/$seasonId/standings/$key'
 import { Route as AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRouteImport } from './routes/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/$sessionId/index'
+import { Route as AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRouteImport } from './routes/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/players/$playerId/index'
 
 const ConsentRoute = ConsentRouteImport.update({
   id: '/consent',
@@ -259,6 +260,15 @@ const AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute
         AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRoute,
     } as any,
   )
+const AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute =
+  AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRouteImport.update(
+    {
+      id: '/players/$playerId/',
+      path: '/players/$playerId/',
+      getParentRoute: () =>
+        AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRoute,
+    } as any,
+  )
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -293,6 +303,7 @@ export interface FileRoutesByFullPath {
   '/leagues/$slug/teams/$teamId': typeof AuthenticatedSidebarLeaguesSlugTeamsTeamIdIndexRoute
   '/shared/leagues/$leagueId/seasons/$seasonId/standings/$key': typeof PublicSharedLeaguesLeagueIdSeasonsSeasonIdStandingsKeyRoute
   '/leagues/$slug/seasons/$seasonSlug/session': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute
+  '/leagues/$slug/seasons/$seasonSlug/players/$playerId': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute
   '/leagues/$slug/seasons/$seasonSlug/session/$sessionId': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -325,6 +336,7 @@ export interface FileRoutesByTo {
   '/leagues/$slug/teams/$teamId': typeof AuthenticatedSidebarLeaguesSlugTeamsTeamIdIndexRoute
   '/shared/leagues/$leagueId/seasons/$seasonId/standings/$key': typeof PublicSharedLeaguesLeagueIdSeasonsSeasonIdStandingsKeyRoute
   '/leagues/$slug/seasons/$seasonSlug/session': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute
+  '/leagues/$slug/seasons/$seasonSlug/players/$playerId': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute
   '/leagues/$slug/seasons/$seasonSlug/session/$sessionId': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute
 }
 export interface FileRoutesById {
@@ -364,6 +376,7 @@ export interface FileRoutesById {
   '/_authenticated/_sidebar/leagues/$slug/teams/$teamId/': typeof AuthenticatedSidebarLeaguesSlugTeamsTeamIdIndexRoute
   '/_public/shared/leagues/$leagueId/seasons/$seasonId/standings/$key': typeof PublicSharedLeaguesLeagueIdSeasonsSeasonIdStandingsKeyRoute
   '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute
+  '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/players/$playerId/': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute
   '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/$sessionId/': typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -401,6 +414,7 @@ export interface FileRouteTypes {
     | '/leagues/$slug/teams/$teamId'
     | '/shared/leagues/$leagueId/seasons/$seasonId/standings/$key'
     | '/leagues/$slug/seasons/$seasonSlug/session'
+    | '/leagues/$slug/seasons/$seasonSlug/players/$playerId'
     | '/leagues/$slug/seasons/$seasonSlug/session/$sessionId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -433,6 +447,7 @@ export interface FileRouteTypes {
     | '/leagues/$slug/teams/$teamId'
     | '/shared/leagues/$leagueId/seasons/$seasonId/standings/$key'
     | '/leagues/$slug/seasons/$seasonSlug/session'
+    | '/leagues/$slug/seasons/$seasonSlug/players/$playerId'
     | '/leagues/$slug/seasons/$seasonSlug/session/$sessionId'
   id:
     | '__root__'
@@ -471,6 +486,7 @@ export interface FileRouteTypes {
     | '/_authenticated/_sidebar/leagues/$slug/teams/$teamId/'
     | '/_public/shared/leagues/$leagueId/seasons/$seasonId/standings/$key'
     | '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/'
+    | '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/players/$playerId/'
     | '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/session/$sessionId/'
   fileRoutesById: FileRoutesById
 }
@@ -739,6 +755,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRouteImport
       parentRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRoute
     }
+    '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/players/$playerId/': {
+      id: '/_authenticated/_sidebar/leagues/$slug/seasons/$seasonSlug/players/$playerId/'
+      path: '/players/$playerId'
+      fullPath: '/leagues/$slug/seasons/$seasonSlug/players/$playerId'
+      preLoaderRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRouteImport
+      parentRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRoute
+    }
   }
 }
 
@@ -776,6 +799,7 @@ interface AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRouteChildren {
   AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugMatchesRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugMatchesRoute
   AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugIndexRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugIndexRoute
   AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute
+  AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute
   AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute: typeof AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute
 }
 
@@ -787,6 +811,8 @@ const AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugRouteRouteChildren: Authen
       AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugIndexRoute,
     AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute:
       AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionIndexRoute,
+    AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute:
+      AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugPlayersPlayerIdIndexRoute,
     AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute:
       AuthenticatedSidebarLeaguesSlugSeasonsSeasonSlugSessionSessionIdIndexRoute,
   }

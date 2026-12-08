@@ -55,6 +55,119 @@ describe("player router", () => {
 		expect(result.id).toBe(players[0].id);
 	});
 
+	it("gets player profile data within an active 3-1-0 season", async () => {
+		const ctx = await createAuthContext();
+		const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+		const players = await createPlayers(ctx, 2);
+		const season = await client.season.create.mutate({
+			name: "Points Season",
+			initialScore: 0,
+			scoreType: "3-1-0",
+			kFactor: -1,
+			rounds: 1,
+			startDate: addDays(startOfDay(new Date()), -1),
+		});
+		const input = { seasonSlug: season.slug, playerId: players[0].id };
+
+		const player = await client.player.getById.query(input);
+		const recentMatches = await client.player.getRecentMatchesWithTeams.query(input);
+
+		expect(player.id).toBe(players[0].id);
+		expect(recentMatches).toEqual([]);
+	});
+
+	describe("getSeasonProfile", () => {
+		it("summarises results, head-to-head and upcoming fixtures in a 3-1-0 season", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			const players = await createPlayers(ctx, 3, { names: ["Bea", "Cal"] });
+			const season = await client.season.create.mutate({
+				name: "Points Season",
+				initialScore: 0,
+				scoreType: "3-1-0",
+				kFactor: -1,
+				rounds: 1,
+				startDate: addDays(startOfDay(new Date()), -1),
+			});
+			const seasonSlug = season.slug;
+			const standings = await client.seasonPlayer.getStanding.query({ seasonSlug });
+			const seasonPlayerIdOf = (playerId: string) =>
+				standings.find((s) => s.playerId === playerId)?.id;
+			const [me, bea, cal] = players.map((p) => seasonPlayerIdOf(p.id));
+			const fixtures = await client.season.getFixtures.query({ seasonSlug });
+			const isBetween = (a?: string, b?: string) => (f: (typeof fixtures)[number]) =>
+				(f.homePlayerId === a && f.awayPlayerId === b) ||
+				(f.homePlayerId === b && f.awayPlayerId === a);
+			const meVsBea = fixtures.find(isBetween(me, bea));
+			const beaVsCal = fixtures.find(isBetween(bea, cal));
+			if (!meVsBea || !beaVsCal) throw new Error("fixtures missing");
+			const meIsHome = meVsBea.homePlayerId === me;
+			await client.match.createFromFixture.mutate({
+				seasonSlug,
+				fixtureId: meVsBea.id,
+				homeScore: meIsHome ? 3 : 1,
+				awayScore: meIsHome ? 1 : 3,
+			});
+			await client.match.createFromFixture.mutate({
+				seasonSlug,
+				fixtureId: beaVsCal.id,
+				homeScore: 2,
+				awayScore: 2,
+			});
+
+			const profile = await client.player.getSeasonProfile.query({
+				seasonSlug,
+				playerId: players[0].id,
+			});
+
+			expect(profile.goalsFor).toBe(3);
+			expect(profile.goalsAgainst).toBe(1);
+			expect(profile.recentResults).toHaveLength(1);
+			expect(profile.recentResults[0]).toMatchObject({
+				result: "W",
+				goalsFor: 3,
+				goalsAgainst: 1,
+				pointsGained: 3,
+				opponents: [{ playerId: players[1].id, name: "Bea" }],
+			});
+			expect(profile.headToHead).toEqual([
+				expect.objectContaining({
+					playerId: players[1].id,
+					name: "Bea",
+					played: 1,
+					wins: 1,
+					draws: 0,
+					losses: 0,
+					goalsFor: 3,
+					goalsAgainst: 1,
+				}),
+			]);
+			expect(profile.upcomingFixtures).toEqual([
+				expect.objectContaining({
+					opponent: expect.objectContaining({ playerId: players[2].id, name: "Cal" }),
+				}),
+			]);
+		});
+
+		it("rejects a player who is not in the season", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			const season = await client.season.create.mutate({
+				name: "Points Season",
+				initialScore: 0,
+				scoreType: "3-1-0",
+				kFactor: -1,
+				rounds: 1,
+				startDate: addDays(startOfDay(new Date()), -1),
+			});
+
+			await expect(
+				client.player.getSeasonProfile.query({ seasonSlug: season.slug, playerId: "missing" })
+			).rejects.toThrow("Player not in season");
+		});
+	});
+
 	describe("player profile endpoints", () => {
 		it("returns null for best season when player has no seasons", async () => {
 			const ctx = await createAuthContext();
