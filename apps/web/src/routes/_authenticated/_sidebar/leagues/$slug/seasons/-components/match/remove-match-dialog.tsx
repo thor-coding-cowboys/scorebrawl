@@ -64,6 +64,7 @@ export function RemoveMatchDialog({
 			queryClient.invalidateQueries({
 				queryKey: trpc.season.getCountInfo.queryKey({ seasonSlug }),
 			});
+			queryClient.invalidateQueries(trpc.season.getFixtures.queryFilter({ seasonSlug }));
 		},
 	});
 
@@ -144,8 +145,8 @@ export function RemoveMatchDialog({
 							/>
 							<div className="space-y-1">
 								<p className="text-xs text-muted-foreground">
-									This will revert all player and team scores to their previous values. This action
-									cannot be undone.
+									This will take back the points this match gave to its players and teams. This
+									action cannot be undone.
 								</p>
 							</div>
 						</div>
