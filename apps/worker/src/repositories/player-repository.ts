@@ -1,9 +1,10 @@
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, inArray, sql } from "drizzle-orm";
 import type { DrizzleDB } from "../db";
 import { user } from "../db/schema/auth-schema";
 import {
 	guest,
 	leagueTeam,
+	leagueTeamPlayer,
 	match,
 	matchPlayer,
 	matchTeam,
@@ -341,16 +342,35 @@ export const getRecentMatchesWithTeams = async ({
 	}
 
 	const matchIds = matches.map((m) => m.matchId);
+	const homePlayerOfTeam = db
+		.select({ id: sql`1` })
+		.from(leagueTeamPlayer)
+		.innerJoin(
+			seasonPlayer,
+			and(
+				eq(seasonPlayer.playerId, leagueTeamPlayer.playerId),
+				eq(seasonPlayer.seasonId, seasonTeam.seasonId)
+			)
+		)
+		.innerJoin(
+			matchPlayer,
+			and(
+				eq(matchPlayer.seasonPlayerId, seasonPlayer.id),
+				eq(matchPlayer.matchId, matchTeam.matchId)
+			)
+		)
+		.where(
+			and(
+				eq(leagueTeamPlayer.leagueTeamId, seasonTeam.leagueTeamId),
+				eq(matchPlayer.homeTeam, true)
+			)
+		);
+
 	const teamRows = await db
 		.select({
 			matchId: matchTeam.matchId,
 			teamName: leagueTeam.name,
-			isHome: sql<number>`EXISTS (
-				SELECT 1 FROM league_team_player ltp
-				INNER JOIN season_player sp ON sp.player_id = ltp.player_id AND sp.season_id = ${seasonTeam.seasonId}
-				INNER JOIN match_player mp ON mp.season_player_id = sp.id AND mp.match_id = ${matchTeam.matchId}
-				WHERE ltp.league_team_id = ${seasonTeam.leagueTeamId} AND mp.home_team = 1
-			)`,
+			isHome: exists(homePlayerOfTeam).mapWith(Boolean),
 		})
 		.from(matchTeam)
 		.innerJoin(seasonTeam, eq(matchTeam.seasonTeamId, seasonTeam.id))
