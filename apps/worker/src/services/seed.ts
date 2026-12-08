@@ -121,6 +121,16 @@ async function getOrCreateTeam({
 	return { seasonTeamId, score: seasonData.initialScore };
 }
 
+export function pickDisjointTeams<T extends { players: string[] }>(teams: T[]) {
+	for (const [index, home] of teams.entries()) {
+		const away = teams
+			.slice(index + 1)
+			.find((team) => team.players.every((id) => !home.players.includes(id)));
+		if (away) return { home, away };
+	}
+	return undefined;
+}
+
 function mulberry32(initialSeed: number) {
 	let state = initialSeed;
 	return () => {
@@ -298,10 +308,14 @@ export async function seedLeague(db: DrizzleDB, input: SeedInput): Promise<SeedR
 			let homePlayerIds: string[];
 			let awayPlayerIds: string[];
 
-			if (i > 5 && rng() < 0.6 && existingTeams.length >= 2) {
-				const shuffledTeams = [...existingTeams].sort(() => rng() - 0.5);
-				homePlayerIds = shuffledTeams[0].players;
-				awayPlayerIds = shuffledTeams[1].players;
+			const reusedTeams =
+				i > 5 && rng() < 0.6 && existingTeams.length >= 2
+					? pickDisjointTeams([...existingTeams].sort(() => rng() - 0.5))
+					: undefined;
+
+			if (reusedTeams) {
+				homePlayerIds = reusedTeams.home.players;
+				awayPlayerIds = reusedTeams.away.players;
 			} else {
 				const shuffled = [...allSeasonPlayers].sort(() => rng() - 0.5);
 				homePlayerIds = [shuffled[0].id, shuffled[1].id];
