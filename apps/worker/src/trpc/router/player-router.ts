@@ -5,7 +5,7 @@ import { z } from "zod";
 import * as seasonPlayerRepository from "../../repositories/season-player-repository";
 import * as seasonRepository from "../../repositories/season-repository";
 import * as playerRepository from "../../repositories/player-repository";
-import { withTransaction } from "../../db";
+import { type DrizzleDB, withTransaction } from "../../db";
 import { user } from "../../db/schema/auth-schema";
 import { guest, player, season, seasonPlayer } from "../../db/schema/league-schema";
 import { createId } from "../../utils/id-util";
@@ -15,6 +15,14 @@ import {
 	leagueEditorProcedure,
 	activeOrgProcedure,
 } from "../trpc";
+
+const getOwnPlayerOrThrow = async (input: { db: DrizzleDB; userId: string; leagueId: string }) => {
+	const me = await playerRepository.getByUserId(input);
+	if (!me) {
+		throw new TRPCError({ code: "NOT_FOUND", message: "Player not found" });
+	}
+	return me;
+};
 
 export const playerRouter = {
 	getMyPlayer: activeOrgProcedure.query(async ({ ctx }) => {
@@ -308,6 +316,43 @@ export const playerRouter = {
 				disabled: input.disabled,
 			});
 		}),
+
+	leaveNextSeasons: leagueProcedure.mutation(async ({ ctx }) => {
+		const me = await getOwnPlayerOrThrow({
+			db: ctx.db,
+			userId: ctx.authentication.user.id,
+			leagueId: ctx.organizationId,
+		});
+		await playerRepository.setDisabled({
+			db: ctx.db,
+			playerId: me.id,
+			leagueId: ctx.organizationId,
+			disabled: true,
+		});
+		return { disabled: true as const };
+	}),
+
+	rejoinSeasons: leagueProcedure.mutation(async ({ ctx }) => {
+		const me = await getOwnPlayerOrThrow({
+			db: ctx.db,
+			userId: ctx.authentication.user.id,
+			leagueId: ctx.organizationId,
+		});
+		const joinedSeasonIds = await withTransaction(ctx.db, async (tx) => {
+			await playerRepository.setDisabled({
+				db: tx,
+				playerId: me.id,
+				leagueId: ctx.organizationId,
+				disabled: false,
+			});
+			return seasonRepository.enrollPlayerInOpenSeasons({
+				db: tx,
+				playerId: me.id,
+				leagueId: ctx.organizationId,
+			});
+		});
+		return { disabled: false as const, joinedSeasonIds };
+	}),
 
 	createGuestPlayer: leagueEditorProcedure
 		.input(

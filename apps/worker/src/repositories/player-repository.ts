@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { DrizzleDB } from "../db";
+import type { DrizzleDB, TransactionClient } from "../db";
 import { user } from "../db/schema/auth-schema";
 import {
 	fixture,
@@ -100,7 +100,7 @@ export const setDisabled = async ({
 	leagueId,
 	disabled,
 }: {
-	db: DrizzleDB;
+	db: DrizzleDB | TransactionClient;
 	playerId: string;
 	leagueId: string;
 	disabled: boolean;

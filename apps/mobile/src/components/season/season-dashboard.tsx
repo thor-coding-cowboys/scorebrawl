@@ -6,6 +6,10 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-n
 import { CreateMatchFlow } from "@/components/create-match-flow";
 import { DashboardCards } from "@/components/season/dashboard-cards";
 import { SeasonCeremony } from "@/components/season/season-ceremony";
+import {
+	SeasonParticipationButton,
+	useSeasonParticipation,
+} from "@/components/season/season-participation-button";
 import { LatestMatches } from "@/components/latest-matches";
 import { HeaderActions, HeaderIconButton, HeaderPillButton } from "@/components/nav/header-buttons";
 import { SCORE_TYPE_CONFIG, type ScoreType } from "@/components/score-type-card";
@@ -46,6 +50,7 @@ export function SeasonDashboard({ season }: { season: Season }) {
 	const canCreateSeasons = role === "owner" || role === "editor";
 	const isLocked = Boolean(season.closed || season.archived);
 	const is1vN = season.scoreType === "1-v-n-elo";
+	const { canToggle: canToggleParticipation } = useSeasonParticipation({ isLocked });
 
 	const { data: countInfo } = useQuery(trpc.season.getCountInfo.queryOptions({ seasonSlug }));
 	const hasTeams = (countInfo?.teamCount ?? 0) > 0;
@@ -74,31 +79,39 @@ export function SeasonDashboard({ season }: { season: Season }) {
 			<Stack.Screen
 				options={{
 					title: season.name,
-					headerRight: canCreateMatches
-						? () => (
-								<HeaderActions>
-									{!is1vN && !isLocked ? (
-										<HeaderIconButton
-											icon={{
-												ios: activeSession ? "play.circle.fill" : "play.circle",
-												android: "play_circle",
-												web: "play_circle",
-											}}
-											label={activeSession ? "Go to session" : "Start session"}
-											tint={activeSession ? theme.glowAmberText : undefined}
-											onPress={openSession}
+					headerRight:
+						canCreateMatches || canToggleParticipation
+							? () => (
+									<HeaderActions>
+										<SeasonParticipationButton
+											seasonSlug={seasonSlug}
+											seasonName={season.name}
+											isLocked={isLocked}
 										/>
-									) : null}
-									<HeaderPillButton
-										icon={{ ios: "plus", android: "add", web: "add" }}
-										label="Match"
-										tone="glow"
-										disabled={isLocked}
-										onPress={() => setIsCreateMatchOpen(true)}
-									/>
-								</HeaderActions>
-							)
-						: undefined,
+										{canCreateMatches && !is1vN && !isLocked ? (
+											<HeaderIconButton
+												icon={{
+													ios: activeSession ? "play.circle.fill" : "play.circle",
+													android: "play_circle",
+													web: "play_circle",
+												}}
+												label={activeSession ? "Go to session" : "Start session"}
+												tint={activeSession ? theme.glowAmberText : undefined}
+												onPress={openSession}
+											/>
+										) : null}
+										{canCreateMatches ? (
+											<HeaderPillButton
+												icon={{ ios: "plus", android: "add", web: "add" }}
+												label="Match"
+												tone="glow"
+												disabled={isLocked}
+												onPress={() => setIsCreateMatchOpen(true)}
+											/>
+										) : null}
+									</HeaderActions>
+								)
+							: undefined,
 				}}
 			/>
 			<ScrollView

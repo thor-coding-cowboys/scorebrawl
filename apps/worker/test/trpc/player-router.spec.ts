@@ -1,5 +1,9 @@
+import { env } from "cloudflare:test";
 import { addDays, startOfDay } from "date-fns";
+import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { getDb } from "../../src/db/index";
+import { player, season as seasonTable } from "../../src/db/schema/league-schema";
 import { createAuthContext, createLeague } from "../setup/auth-context-util";
 import { createPlayers } from "../setup/season-context-util";
 import { createTRPCTestClient } from "./trpc-test-client";
@@ -483,6 +487,138 @@ describe("player router", () => {
 
 			expect(enrollments).toHaveLength(1);
 			expect(enrollments[0].score).toBe(1000);
+		});
+	});
+
+	describe("leave / rejoin seasons", () => {
+		const yesterday = () => addDays(startOfDay(new Date()), -1);
+		const eloSeason = (name: string, startDate = yesterday()) => ({
+			name,
+			initialScore: 1000,
+			scoreType: "elo" as const,
+			kFactor: 32,
+			startDate,
+		});
+
+		it("leave keeps current season and skips next created season", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			const current = await client.season.create.mutate(eloSeason("Current"));
+
+			await expect(client.player.leaveNextSeasons.mutate()).resolves.toEqual({ disabled: true });
+
+			const me = await client.player.getMyPlayer.query();
+			expect(me?.disabled).toBe(true);
+			expect(await client.seasonPlayer.isInSeason.query({ seasonSlug: current.slug })).toBe(true);
+			const next = await client.season.create.mutate(eloSeason("Next"));
+			expect(await client.seasonPlayer.isInSeason.query({ seasonSlug: next.slug })).toBe(false);
+		});
+
+		it("leave keeps enrollment in an already-created future season", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			const future = await client.season.create.mutate(
+				eloSeason("Future", addDays(startOfDay(new Date()), 7))
+			);
+
+			await client.player.leaveNextSeasons.mutate();
+
+			expect(await client.seasonPlayer.isInSeason.query({ seasonSlug: future.slug })).toBe(true);
+		});
+
+		it("rejoin re-enrolls in ongoing season and next seasons", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			await client.player.leaveNextSeasons.mutate();
+			const missed = await client.season.create.mutate(eloSeason("Missed"));
+
+			const result = await client.player.rejoinSeasons.mutate();
+
+			expect(result.disabled).toBe(false);
+			expect(result.joinedSeasonIds).toEqual([missed.id]);
+			expect(await client.seasonPlayer.isInSeason.query({ seasonSlug: missed.slug })).toBe(true);
+			const next = await client.season.create.mutate(eloSeason("Next"));
+			expect(await client.seasonPlayer.isInSeason.query({ seasonSlug: next.slug })).toBe(true);
+		});
+
+		it("rejoin is idempotent", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			await client.season.create.mutate(eloSeason("Current"));
+
+			await client.player.rejoinSeasons.mutate();
+			const second = await client.player.rejoinSeasons.mutate();
+
+			expect(second).toEqual({ disabled: false, joinedSeasonIds: [] });
+		});
+
+		it("rejoin skips closed and archived seasons", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 2);
+			await client.player.leaveNextSeasons.mutate();
+			const closed = await client.season.create.mutate(eloSeason("Closed"));
+			const archived = await client.season.create.mutate(eloSeason("Archived"));
+			const open = await client.season.create.mutate(eloSeason("Open"));
+			const db = getDb(env.DB);
+			await db.update(seasonTable).set({ closed: true }).where(eq(seasonTable.id, closed.id));
+			await db.update(seasonTable).set({ archived: true }).where(eq(seasonTable.id, archived.id));
+
+			const result = await client.player.rejoinSeasons.mutate();
+
+			expect(result.joinedSeasonIds).toEqual([open.id]);
+		});
+
+		it("rejoin adds fixtures in unplayed 3-1-0 season", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			await createPlayers(ctx, 3);
+			await client.player.leaveNextSeasons.mutate();
+			const points = await client.season.create.mutate({
+				name: "Points",
+				initialScore: 0,
+				scoreType: "3-1-0",
+				kFactor: -1,
+				rounds: 1,
+				startDate: yesterday(),
+			});
+			const seasonSlug = points.slug;
+			expect(await client.season.getFixtures.query({ seasonSlug })).toHaveLength(1);
+
+			await client.player.rejoinSeasons.mutate();
+
+			const fixtures = await client.season.getFixtures.query({ seasonSlug });
+			const standings = await client.seasonPlayer.getStanding.query({ seasonSlug });
+			const me = await client.player.getMyPlayer.query();
+			const mySeasonPlayerId = standings.find((s) => s.playerId === me?.id)?.id;
+			expect(fixtures).toHaveLength(3);
+			expect(
+				fixtures.some(
+					(f) => f.homePlayerId === mySeasonPlayerId || f.awayPlayerId === mySeasonPlayerId
+				)
+			).toBe(true);
+		});
+
+		it("throws NOT_FOUND without a player", async () => {
+			const ctx = await createAuthContext();
+			const client = createTRPCTestClient({ sessionToken: ctx.sessionToken });
+			const db = getDb(env.DB);
+			await db
+				.delete(player)
+				.where(and(eq(player.userId, ctx.user.id), eq(player.leagueId, ctx.league.id)));
+
+			await expect(client.player.leaveNextSeasons.mutate()).rejects.toMatchObject({
+				message: "Player not found",
+				data: { code: "NOT_FOUND" },
+			});
+			await expect(client.player.rejoinSeasons.mutate()).rejects.toMatchObject({
+				message: "Player not found",
+				data: { code: "NOT_FOUND" },
+			});
 		});
 	});
 });
