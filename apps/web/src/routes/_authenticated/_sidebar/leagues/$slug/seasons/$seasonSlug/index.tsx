@@ -28,6 +28,7 @@ import { WeeklyPerformers } from "../-components/season/weekly-performers";
 import { SessionHistory } from "../-components/session/session-history";
 import { SessionConfigDialog } from "../-components/session/session-config-dialog";
 import { ShareStandingsDialog } from "../-components/share/share-standings-dialog";
+import { SeasonParticipationButton } from "../-components/season/season-participation-button";
 import { z } from "zod";
 
 const seasonDashboardSearchSchema = z.object({
@@ -120,6 +121,13 @@ function SeasonDashboardPage() {
 				]}
 				rightContent={
 					<div className="flex items-center gap-2">
+						{season && (
+							<SeasonParticipationButton
+								seasonSlug={seasonSlug}
+								seasonName={season.name}
+								isSeasonLocked={Boolean(isSeasonLocked)}
+							/>
+						)}
 						{canShare && (
 							<Button
 								size="sm"

@@ -336,6 +336,53 @@ export const rebuildFixturesForUnplayedSeasons = async ({
 	);
 };
 
+export const enrollPlayerInOpenSeasons = async ({
+	db,
+	playerId,
+	leagueId,
+}: {
+	db: DrizzleDB | TransactionClient;
+	playerId: string;
+	leagueId: string;
+}) => {
+	const now = new Date();
+	const missingSeasons = await db
+		.select({ id: season.id, initialScore: season.initialScore })
+		.from(season)
+		.leftJoin(
+			seasonPlayer,
+			and(eq(seasonPlayer.seasonId, season.id), eq(seasonPlayer.playerId, playerId))
+		)
+		.where(
+			and(
+				eq(season.leagueId, leagueId),
+				eq(season.closed, false),
+				eq(season.archived, false),
+				or(gt(season.endDate, now), isNull(season.endDate)),
+				isNull(seasonPlayer.id)
+			)
+		);
+	if (missingSeasons.length === 0) return [];
+
+	const values = missingSeasons.map((s) => ({
+		id: newId("seasonPlayer"),
+		seasonId: s.id,
+		playerId,
+		score: s.initialScore,
+		disabled: false,
+		createdAt: now,
+		updatedAt: now,
+	}));
+	const SEASON_PLAYER_BATCH_SIZE = 10;
+	for (let i = 0; i < values.length; i += SEASON_PLAYER_BATCH_SIZE) {
+		await db.insert(seasonPlayer).values(values.slice(i, i + SEASON_PLAYER_BATCH_SIZE));
+	}
+
+	const seasonIds = missingSeasons.map((s) => s.id);
+	await rebuildFixturesForUnplayedSeasons({ db, seasonIds });
+	return seasonIds;
+};
+
 export const resetSeasonPlayerScores = async ({
 	db,
 	seasonId,
